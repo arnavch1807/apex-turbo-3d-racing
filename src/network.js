@@ -19,13 +19,15 @@ export class NetworkClient {
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const primaryUrl = `${protocol}//${window.location.host}/ws`;
-    const fallbackUrl = `${protocol}//${window.location.hostname}:3001/ws`;
+    const host = window.location.hostname;
+    const isLocal = host === 'localhost' || host === '127.0.0.1' || host.startsWith('192.168.') || host.startsWith('10.');
 
-    return this._tryConnect(primaryUrl, 2500).catch(() => {
-      if (window.location.port !== '3001') {
-        return this._tryConnect(fallbackUrl, 3000);
+    return this._tryConnect(primaryUrl, 8000).catch((err) => {
+      if (isLocal && window.location.port !== '3001') {
+        const fallbackUrl = `${protocol}//${host}:3001/ws`;
+        return this._tryConnect(fallbackUrl, 4000);
       }
-      throw new Error('Could not connect to multiplayer server');
+      throw err;
     });
   }
 

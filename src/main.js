@@ -507,14 +507,28 @@ class RacingGame {
 
     const getDriverName = () => document.getElementById('player-name-input').value.trim() || 'Driver';
 
+    const showConnectError = async () => {
+      try {
+        const res = await fetch('/health');
+        const ct = res.headers.get('content-type') || '';
+        if (res.ok && ct.includes('application/json')) {
+          mpError.textContent = 'Server is online, but WebSocket (/ws) connection was blocked or failed.';
+        } else {
+          mpError.textContent = 'This host is serving static files only (no Node WebSocket server). Deploy as a Node Web Service (e.g. Render / Railway) with "npm start".';
+        }
+      } catch {
+        mpError.textContent = 'Could not reach multiplayer server. Make sure the Node server is running.';
+      }
+      mpError.classList.remove('hidden');
+    };
+
     document.getElementById('create-room-btn').addEventListener('click', async () => {
       mpError.classList.add('hidden');
       try {
         await this.net.connect();
         this.net.createRoom(getDriverName(), this.playerColor, this.selectedTrackId, this.playerClass, this.weather, true);
       } catch {
-        mpError.textContent = 'Could not connect to multiplayer server. Make sure "npm run server" is running.';
-        mpError.classList.remove('hidden');
+        await showConnectError();
       }
     });
 
@@ -530,8 +544,7 @@ class RacingGame {
         await this.net.connect();
         this.net.joinRoom(code, getDriverName(), this.playerColor, this.playerClass);
       } catch {
-        mpError.textContent = 'Could not connect to multiplayer server.';
-        mpError.classList.remove('hidden');
+        await showConnectError();
       }
     });
 
