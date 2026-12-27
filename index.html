@@ -65,15 +65,20 @@
 
       <div id="touch-controls" class="hidden">
         <div class="touch-left">
-          <button id="t-left" class="touch-btn">◀</button>
-          <button id="t-right" class="touch-btn">▶</button>
+          <div id="steer-pad" class="steer-pad">
+            <span class="steer-arrow">◀</span>
+            <div id="steer-knob" class="steer-knob"></div>
+            <span class="steer-arrow">▶</span>
+          </div>
         </div>
-        <div class="touch-right">
-          <button id="t-powerup" class="touch-btn small accent hidden">⚡</button>
-          <button id="t-drift" class="touch-btn small">DRIFT</button>
-          <button id="t-nitro" class="touch-btn small nitro">NITRO</button>
-          <button id="t-brake" class="touch-btn small">BRK</button>
-          <button id="t-gas" class="touch-btn gas">GAS</button>
+        <div class="touch-right-wrap">
+          <button id="t-autogas" class="autogas-pill active">AUTO GAS: ON</button>
+          <div class="touch-right">
+            <button id="t-powerup" class="touch-btn small accent hidden">⚡</button>
+            <button id="t-brake" class="touch-btn small brake">BRK</button>
+            <button id="t-drift" class="touch-btn med drift">DRIFT</button>
+            <button id="t-nitro" class="touch-btn large nitro">NITRO</button>
+          </div>
         </div>
       </div>
 

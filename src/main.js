@@ -32,7 +32,7 @@ class RacingGame {
     this.netSyncAccum = 0;
 
     this.keys = new Set();
-    this.touch = { left: false, right: false, gas: false, brake: false, drift: false, nitro: false };
+    this.touch = { steer: 0, brake: false, drift: false, nitro: false, autoGas: true };
     this.touchEnabled = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 
     this.raceElapsed = 0;
@@ -659,6 +659,49 @@ class RacingGame {
       this.togglePause();
     });
 
+    // Analog touch steering pad
+    const steerPad = document.getElementById('steer-pad');
+    const steerKnob = document.getElementById('steer-knob');
+    if (steerPad && steerKnob) {
+      let activePtr = null;
+      const updateSteer = (clientX) => {
+        const rect = steerPad.getBoundingClientRect();
+        const centerX = rect.left + rect.width / 2;
+        const maxRadius = rect.width / 2 - 24;
+        const raw = Math.max(-1, Math.min(1, (clientX - centerX) / maxRadius));
+        // Positive steer in game = turn left (negative raw X)
+        this.touch.steer = -raw;
+        steerKnob.style.transform = `translate(calc(-50% + ${raw * maxRadius}px), -50%)`;
+      };
+      const resetSteer = () => {
+        activePtr = null;
+        this.touch.steer = 0;
+        steerKnob.style.transform = 'translate(-50%, -50%)';
+      };
+      steerPad.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        activePtr = e.pointerId;
+        steerPad.setPointerCapture?.(e.pointerId);
+        updateSteer(e.clientX);
+      });
+      steerPad.addEventListener('pointermove', (e) => {
+        if (activePtr === e.pointerId) {
+          e.preventDefault();
+          updateSteer(e.clientX);
+        }
+      });
+      steerPad.addEventListener('pointerup', (e) => { if (activePtr === e.pointerId) resetSteer(); });
+      steerPad.addEventListener('pointercancel', (e) => { if (activePtr === e.pointerId) resetSteer(); });
+    }
+
+    // Auto-Gas toggle button
+    const autoGasBtn = document.getElementById('t-autogas');
+    autoGasBtn?.addEventListener('click', () => {
+      this.touch.autoGas = !this.touch.autoGas;
+      autoGasBtn.classList.toggle('active', this.touch.autoGas);
+      autoGasBtn.textContent = this.touch.autoGas ? 'AUTO GAS: ON' : 'AUTO GAS: OFF';
+    });
+
     const bindHold = (id, key) => {
       const el = document.getElementById(id);
       if (!el) return;
@@ -669,9 +712,6 @@ class RacingGame {
       el.addEventListener('pointerleave', up);
       el.addEventListener('pointercancel', up);
     };
-    bindHold('t-left', 'left');
-    bindHold('t-right', 'right');
-    bindHold('t-gas', 'gas');
     bindHold('t-brake', 'brake');
     bindHold('t-drift', 'drift');
     bindHold('t-nitro', 'nitro');
@@ -750,12 +790,17 @@ class RacingGame {
 
   getPlayerInput() {
     let throttle = 0;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp') || this.touch.gas) throttle += 1;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) throttle += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown') || this.touch.brake) throttle -= 1;
 
+    if (this.touchEnabled && this.touch.autoGas && !this.touch.brake && throttle === 0) {
+      throttle = 1;
+    }
+
     let steer = 0;
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft') || this.touch.left) steer += 1;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight') || this.touch.right) steer -= 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) steer += 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) steer -= 1;
+    if (Math.abs(this.touch.steer) > 0.04) steer = this.touch.steer;
 
     return {
       throttle,
