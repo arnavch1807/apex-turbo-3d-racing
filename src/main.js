@@ -592,6 +592,7 @@ class RacingGame {
       this.hud.showHUD(false);
       this.hud.showCountdown(null);
       document.getElementById('touch-controls').classList.add('hidden');
+      document.getElementById('mobile-pause-btn').classList.add('hidden');
       pauseScreen.classList.add('hidden');
       finishScreen.classList.add('hidden');
       lobbyScreen.classList.add('hidden');
@@ -632,6 +633,19 @@ class RacingGame {
   }
 
   bindTouchControls() {
+    // Unlock Web Audio on first tap anywhere (for mobile browsers)
+    window.addEventListener('pointerdown', () => {
+      if (this.sound && !this.sound.initialized) {
+        this.sound.init();
+      } else if (this.sound?.ctx?.state === 'suspended') {
+        this.sound.ctx.resume();
+      }
+    }, { passive: true });
+
+    document.getElementById('mobile-pause-btn')?.addEventListener('click', () => {
+      this.togglePause();
+    });
+
     const bindHold = (id, key) => {
       const el = document.getElementById(id);
       if (!el) return;
@@ -717,6 +731,7 @@ class RacingGame {
     this.state = 'countdown';
     this.hud.showHUD(true);
     document.getElementById('touch-controls').classList.toggle('hidden', !this.touchEnabled);
+    document.getElementById('mobile-pause-btn').classList.toggle('hidden', !this.touchEnabled || this.isMultiplayer);
     this.hud.update(this.player, this.racers, this.racers.length, TOTAL_LAPS, 0);
   }
 
