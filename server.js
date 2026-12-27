@@ -50,15 +50,16 @@ function serializeRoom(room) {
   };
 }
 
-// Serve static dist/ in production if built, otherwise simple health check
+// Serve static dist/ in production
 const distDir = path.join(__dirname, 'dist');
 const mimeTypes = {
-  '.html': 'text/html',
-  '.js': 'application/javascript',
-  '.css': 'text/css',
-  '.json': 'application/json',
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
 };
 
 const server = http.createServer((req, res) => {
@@ -69,25 +70,51 @@ const server = http.createServer((req, res) => {
   }
 
   if (fs.existsSync(distDir)) {
-    const cleanUrl = req.url === '/' ? '/index.html' : req.url.split('?')[0];
-    const filePath = path.join(distDir, cleanUrl);
+    const cleanUrl = (req.url || '/').split('?')[0];
+    const relPath = cleanUrl === '/' ? 'index.html' : cleanUrl.replace(/^\/+/, '');
+    const filePath = path.resolve(distDir, relPath);
+
     if (filePath.startsWith(distDir) && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
       const ext = path.extname(filePath);
       res.writeHead(200, { 'Content-Type': mimeTypes[ext] || 'application/octet-stream' });
       fs.createReadStream(filePath).pipe(res);
       return;
     }
+
+    // SPA fallback to index.html
+    const indexFile = path.join(distDir, 'index.html');
+    if (fs.existsSync(indexFile)) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      fs.createReadStream(indexFile).pipe(res);
+      return;
+    }
   }
 
   res.writeHead(200, { 'Content-Type': 'text/plain' });
-  res.end('APEX TURBO Multiplayer WebSocket Server');
+  res.end('APEX TURBO Multiplayer WebSocket Server (run "npm run build" to serve UI)');
 });
 
 const wss = new WebSocketServer({ server, path: '/ws' });
 
+// Heartbeat to keep WebSocket connections alive behind cloud proxies (Render, Railway, Fly)
+const heartbeatInterval = setInterval(() => {
+  for (const client of wss.clients) {
+    if (client.isAlive === false) {
+      client.terminate();
+      continue;
+    }
+    client.isAlive = false;
+    client.ping();
+  }
+}, 25000);
+
+wss.on('close', () => clearInterval(heartbeatInterval));
+
 let nextPlayerId = 1;
 
 wss.on('connection', (ws) => {
+  ws.isAlive = true;
+  ws.on('pong', () => { ws.isAlive = true; });
   const playerId = `p${nextPlayerId++}`;
   let currentRoom = null;
 
