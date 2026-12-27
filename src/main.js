@@ -1,0 +1,1096 @@
+import * as THREE from 'three';
+import { createTrackData, buildTrackScene } from './track.js';
+import { Racer, computeAIInput } from './car.js';
+import { SoundEngine } from './audio.js';
+import { HUDController, formatTime } from './hud.js';
+import { ParticleSystem, SkidMarkSystem } from './particles.js';
+import { NetworkClient, RemoteRacer } from './network.js';
+import { RaceExtrasManager, GhostCar, POWERUP_LABELS } from './extras.js';
+
+const TOTAL_LAPS = 3;
+
+const AI_ROSTER = [
+  { id: 'ai-1', name: 'Vortex', color: '#3b82f6', aiSkill: 0.98, carClass: 'speedster' },
+  { id: 'ai-2', name: 'Apex-R', color: '#f59e0b', aiSkill: 0.94, carClass: 'drift' },
+  { id: 'ai-3', name: 'Specter', color: '#a855f7', aiSkill: 0.90, carClass: 'hyper' },
+];
+
+class RacingGame {
+  constructor() {
+    this.container = document.getElementById('game-container');
+    this.state = 'menu'; // menu | lobby | countdown | racing | paused | finished
+    this.gameMode = 'solo'; // solo | timetrial | multi
+    this.playerColor = '#ef4444';
+    this.playerClass = 'speedster';
+    this.selectedTrackId = 'grand_prix';
+    this.weather = 'clear';
+    this.cameraMode = 0;
+
+    this.isMultiplayer = false;
+    this.room = null;
+    this.remoteRacers = new Map();
+    this.netSyncAccum = 0;
+
+    this.keys = new Set();
+    this.touch = { left: false, right: false, gas: false, brake: false, drift: false, nitro: false };
+    this.touchEnabled = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+
+    this.raceElapsed = 0;
+    this.countdownTimer = 0;
+    this.lastCountdownDigit = null;
+    this.lastGear = 1;
+    this.speedTrapTriggered = false;
+
+    this.initThree();
+
+    this.sound = new SoundEngine();
+    this.particles = new ParticleSystem(this.scene);
+    this.skidMarks = new SkidMarkSystem(this.scene);
+    this.ghostCar = new GhostCar(this.scene);
+    this.extras = null;
+
+    this.trackGroup = null;
+    this.crowdMembers = [];
+    this.startLights = [];
+    this.racers = [];
+    this.player = null;
+    this.camShake = 0;
+
+    this.initNetwork();
+    this.loadTrack(this.selectedTrackId);
+    this.bindUI();
+    this.bindInput();
+    this.bindTouchControls();
+
+    this.clock = new THREE.Clock();
+    this.animate = this.animate.bind(this);
+    requestAnimationFrame(this.animate);
+  }
+
+  initThree() {
+    this.scene = new THREE.Scene();
+
+    this.camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.8, 1600);
+    this.camPos = new THREE.Vector3(0, 6, -12);
+    this.camLook = new THREE.Vector3(0, 1, 0);
+
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.container.appendChild(this.renderer.domElement);
+
+    this.hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x2d5a27, 0.85);
+    this.scene.add(this.hemiLight);
+
+    this.sunLight = new THREE.DirectionalLight(0xfffbeb, 1.85);
+    this.sunLight.position.set(140, 210, 90);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.camera.near = 10;
+    this.sunLight.shadow.camera.far = 550;
+    const d = 260;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.scene.add(this.sunLight);
+
+    window.addEventListener('resize', () => {
+      this.camera.aspect = window.innerWidth / window.innerHeight;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  }
+
+  initNetwork() {
+    this.net = new NetworkClient({
+      onRoomJoined: (room) => {
+        this.isMultiplayer = true;
+        this.room = room;
+        this.state = 'lobby';
+        document.getElementById('start-screen').classList.add('hidden');
+        document.getElementById('lobby-screen').classList.remove('hidden');
+        document.getElementById('lobby-chat-log').innerHTML = '';
+        this.renderLobby(room);
+      },
+      onRoomState: (room) => {
+        this.room = room;
+        if (room.trackId !== this.selectedTrackId) {
+          this.loadTrack(room.trackId);
+        }
+        if (room.weather && room.weather !== this.weather) {
+          this.setWeather(room.weather);
+        }
+        this.renderLobby(room);
+      },
+      onRaceStart: (room) => {
+        this.room = room;
+        this.sound.init();
+        document.getElementById('lobby-screen').classList.add('hidden');
+        document.getElementById('finish-screen').classList.add('hidden');
+        document.getElementById('pause-screen').classList.add('hidden');
+        if (room.trackId !== this.selectedTrackId) {
+          this.loadTrack(room.trackId);
+        }
+        this.setWeather(room.weather || 'clear');
+        this.beginRace();
+      },
+      onBackToLobby: (room) => {
+        this.room = room;
+        this.state = 'lobby';
+        this.hud.showHUD(false);
+        this.hud.showCountdown(null);
+        document.getElementById('finish-screen').classList.add('hidden');
+        document.getElementById('pause-screen').classList.add('hidden');
+        document.getElementById('lobby-screen').classList.remove('hidden');
+        this.sound.updateEngine(0, false, false, false, false, false);
+        this.renderLobby(room);
+      },
+      onPlayerState: (id, st) => {
+        const remote = this.remoteRacers.get(id);
+        if (remote) remote.applyNetworkState(st);
+      },
+      onChat: ({ name, text }) => {
+        const log = document.getElementById('lobby-chat-log');
+        const line = document.createElement('div');
+        line.innerHTML = `<strong>${name}:</strong> ${text}`;
+        log.appendChild(line);
+        log.scrollTop = log.scrollHeight;
+      },
+      onPowerupEvent: (id, ev) => {
+        if (!this.extras) return;
+        if (ev.kind === 'OIL') {
+          this.extras.spawnOilSlick(new THREE.Vector3(ev.x, 0, ev.z));
+        } else if (ev.kind === 'EMP') {
+          const origin = new THREE.Vector3(ev.x, 0, ev.z);
+          this.extras.spawnShockwave(origin);
+          if (this.player && this.player.shieldTimer <= 0 && this.player.position.distanceTo(origin) < 22) {
+            this.player.empSlowTimer = 2.5;
+            this.hud.flashLapBanner('EMP HIT!');
+            this.camShake = 0.4;
+          }
+        }
+      },
+      onError: (message) => {
+        const errEl = document.getElementById('mp-error');
+        errEl.textContent = message;
+        errEl.classList.remove('hidden');
+      },
+      onDisconnect: () => {
+        if (this.isMultiplayer && this.state === 'lobby') {
+          const errEl = document.getElementById('mp-error');
+          errEl.textContent = 'Disconnected from multiplayer server.';
+          errEl.classList.remove('hidden');
+        }
+      },
+    });
+  }
+
+  renderLobby(room) {
+    const isHost = room.hostId === this.net.playerId;
+    document.getElementById('lobby-code').textContent = room.code;
+    document.getElementById('lobby-track-note').textContent = isHost ? '(You select)' : '(Host selects)';
+
+    const trackBtns = document.querySelectorAll('#lobby-track-selector .track-btn');
+    trackBtns.forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.track === room.trackId);
+      btn.disabled = !isHost;
+      btn.style.opacity = isHost ? '1' : '0.7';
+    });
+
+    const fillAiCb = document.getElementById('lobby-fill-ai');
+    fillAiCb.checked = room.fillAi !== false;
+    fillAiCb.disabled = !isHost;
+
+    const weatherBtn = document.getElementById('lobby-weather-btn');
+    weatherBtn.textContent = room.weather === 'rain' ? '🌧 Rain' : '☀ Clear';
+    weatherBtn.disabled = !isHost;
+
+    const playersList = document.getElementById('lobby-players');
+    playersList.innerHTML = '';
+    for (const p of room.players) {
+      const row = document.createElement('div');
+      row.className = 'lobby-player-row';
+      const isMe = p.id === this.net.playerId;
+      const isRoomHost = p.id === room.hostId;
+      row.innerHTML = `
+        <div class="lobby-player-left">
+          <span class="color-dot" style="background:${p.color}"></span>
+          <span>${p.name}${isMe ? ' (You)' : ''}</span>
+        </div>
+        ${isRoomHost ? '<span class="host-tag">HOST</span>' : ''}
+      `;
+      playersList.appendChild(row);
+    }
+
+    document.getElementById('lobby-start-btn').classList.toggle('hidden', !isHost);
+    document.getElementById('lobby-wait-msg').classList.toggle('hidden', isHost);
+  }
+
+  setWeather(weather) {
+    this.weather = weather;
+    if (this.extras) {
+      this.extras.setRainEnabled(weather === 'rain');
+    }
+    if (this.trackData) {
+      const { preset } = this.trackData;
+      this.sunLight.intensity = weather === 'rain' ? preset.sunIntensity * 0.55 : preset.sunIntensity;
+    }
+  }
+
+  loadTrack(trackId) {
+    this.selectedTrackId = trackId;
+    if (this.trackGroup) this.scene.remove(this.trackGroup);
+    if (this.extras) this.extras.dispose();
+
+    this.trackData = createTrackData(trackId);
+    const { preset } = this.trackData;
+
+    this.scene.background = new THREE.Color(preset.skyColor);
+    this.scene.fog = new THREE.FogExp2(preset.fogColor, preset.fogDensity);
+    this.hemiLight.color.setHex(preset.hemiSky);
+    this.hemiLight.groundColor.setHex(preset.hemiGround);
+    this.sunLight.color.setHex(preset.sunColor);
+
+    const built = buildTrackScene(this.scene, this.trackData);
+    this.trackGroup = built.group;
+    this.crowdMembers = built.crowdMembers;
+    this.startLights = built.startLights || [];
+
+    this.extras = new RaceExtrasManager(this.scene, this.trackData);
+    this.setWeather(this.weather);
+
+    this.hud = new HUDController(this.trackData);
+    this.setupRacers();
+  }
+
+  getGridSlot(slotIndex) {
+    const n = this.trackData.sampleCount;
+    const row = Math.floor(slotIndex / 2);
+    const col = slotIndex % 2;
+    return {
+      idx: (n - 6 - row * 6) % n,
+      lat: col === 0 ? -3.2 : 3.2,
+    };
+  }
+
+  setupRacers() {
+    for (const r of this.racers) {
+      this.scene.remove(r.mesh);
+    }
+    this.racers = [];
+    this.remoteRacers.clear();
+
+    if (this.isMultiplayer && this.room) {
+      const myInfo = this.room.players.find((p) => p.id === this.net.playerId) || {
+        id: this.net.playerId,
+        name: 'You',
+        color: this.playerColor,
+        carClass: this.playerClass,
+        slot: 0,
+      };
+      const mySlot = this.getGridSlot(myInfo.slot);
+
+      this.player = new Racer({
+        id: myInfo.id,
+        name: myInfo.name,
+        color: myInfo.color,
+        carClass: myInfo.carClass || this.playerClass,
+        isPlayer: true,
+        trackData: this.trackData,
+        startIndex: mySlot.idx,
+        lateralOffset: mySlot.lat,
+      });
+      this.attachHeadlights(this.player);
+      this.scene.add(this.player.mesh);
+      this.racers.push(this.player);
+
+      for (const p of this.room.players) {
+        if (p.id === this.net.playerId) continue;
+        const slot = this.getGridSlot(p.slot);
+        const remote = new RemoteRacer({
+          id: p.id,
+          name: p.name,
+          color: p.color,
+          trackData: this.trackData,
+          startIndex: slot.idx,
+          lateralOffset: slot.lat,
+        });
+        this.scene.add(remote.mesh);
+        this.racers.push(remote);
+        this.remoteRacers.set(p.id, remote);
+      }
+
+      // Optional AI Bot Fill in Multiplayer (driven by host, or local filler if enabled)
+      if (this.room.fillAi) {
+        const needed = Math.max(0, 4 - this.room.players.length);
+        for (let i = 0; i < needed; i++) {
+          const ai = AI_ROSTER[i % AI_ROSTER.length];
+          const slot = this.getGridSlot(this.room.players.length + i);
+          const bot = new Racer({
+            id: `mp-ai-${i}`,
+            name: `${ai.name} (AI)`,
+            color: ai.color,
+            carClass: ai.carClass,
+            isPlayer: false,
+            trackData: this.trackData,
+            startIndex: slot.idx,
+            lateralOffset: slot.lat,
+            aiSkill: ai.aiSkill,
+          });
+          this.scene.add(bot.mesh);
+          this.racers.push(bot);
+        }
+      }
+    } else if (this.gameMode === 'timetrial') {
+      const slot = this.getGridSlot(0);
+      this.player = new Racer({
+        id: 'player',
+        name: 'You',
+        color: this.playerColor,
+        carClass: this.playerClass,
+        isPlayer: true,
+        trackData: this.trackData,
+        startIndex: slot.idx,
+        lateralOffset: 0,
+      });
+      this.attachHeadlights(this.player);
+      this.scene.add(this.player.mesh);
+      this.racers.push(this.player);
+    } else {
+      const playerSlot = this.getGridSlot(3);
+      this.player = new Racer({
+        id: 'player',
+        name: 'You',
+        color: this.playerColor,
+        carClass: this.playerClass,
+        isPlayer: true,
+        trackData: this.trackData,
+        startIndex: playerSlot.idx,
+        lateralOffset: playerSlot.lat,
+      });
+      this.attachHeadlights(this.player);
+      this.scene.add(this.player.mesh);
+      this.racers.push(this.player);
+
+      AI_ROSTER.forEach((ai, i) => {
+        const slot = this.getGridSlot(i);
+        const racer = new Racer({
+          id: ai.id,
+          name: ai.name,
+          color: ai.color,
+          carClass: ai.carClass,
+          isPlayer: false,
+          trackData: this.trackData,
+          startIndex: slot.idx,
+          lateralOffset: slot.lat,
+          aiSkill: ai.aiSkill,
+        });
+        this.scene.add(racer.mesh);
+        this.racers.push(racer);
+      });
+    }
+
+    this.snapCameraToPlayer();
+  }
+
+  snapCameraToPlayer() {
+    const forward = new THREE.Vector3(Math.sin(this.player.heading), 0, Math.cos(this.player.heading));
+    this.camPos.copy(this.player.position).addScaledVector(forward, -9).add(new THREE.Vector3(0, 4.2, 0));
+    this.camLook.copy(this.player.position).addScaledVector(forward, 8);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camLook);
+  }
+
+  bindUI() {
+    const startScreen = document.getElementById('start-screen');
+    const lobbyScreen = document.getElementById('lobby-screen');
+    const pauseScreen = document.getElementById('pause-screen');
+    const finishScreen = document.getElementById('finish-screen');
+    const mpError = document.getElementById('mp-error');
+
+    const tabSolo = document.getElementById('tab-solo');
+    const tabTT = document.getElementById('tab-timetrial');
+    const tabMulti = document.getElementById('tab-multi');
+    const soloControls = document.getElementById('solo-controls');
+    const multiControls = document.getElementById('multi-controls');
+    const startBtn = document.getElementById('start-btn');
+
+    const setModeTab = (mode) => {
+      this.gameMode = mode;
+      this.isMultiplayer = mode === 'multi';
+      tabSolo.classList.toggle('active', mode === 'solo');
+      tabTT.classList.toggle('active', mode === 'timetrial');
+      tabMulti.classList.toggle('active', mode === 'multi');
+      soloControls.classList.toggle('hidden', mode === 'multi');
+      multiControls.classList.toggle('hidden', mode !== 'multi');
+      startBtn.classList.toggle('hidden', mode === 'multi');
+      startBtn.textContent = mode === 'timetrial' ? 'START TIME TRIAL' : 'START RACE';
+      mpError.classList.add('hidden');
+    };
+
+    tabSolo.addEventListener('click', () => setModeTab('solo'));
+    tabTT.addEventListener('click', () => setModeTab('timetrial'));
+    tabMulti.addEventListener('click', () => setModeTab('multi'));
+
+    // Track selector
+    document.querySelectorAll('#track-selector .track-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#track-selector .track-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.loadTrack(btn.dataset.track);
+      });
+    });
+
+    // Weather selector
+    document.querySelectorAll('#weather-selector .pill-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#weather-selector .pill-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.setWeather(btn.dataset.weather);
+      });
+    });
+
+    // Car class selector
+    document.querySelectorAll('#class-selector .track-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#class-selector .track-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.playerClass = btn.dataset.class;
+      });
+    });
+
+    // Lobby controls
+    document.querySelectorAll('#lobby-track-selector .track-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (this.room && this.room.hostId === this.net.playerId) {
+          this.net.updateTrack(btn.dataset.track);
+        }
+      });
+    });
+
+    document.getElementById('lobby-fill-ai').addEventListener('change', (e) => {
+      if (this.room && this.room.hostId === this.net.playerId) {
+        this.net.updateRoomOptions({ fillAi: e.target.checked });
+      }
+    });
+
+    document.getElementById('lobby-weather-btn').addEventListener('click', () => {
+      if (this.room && this.room.hostId === this.net.playerId) {
+        const nextWeather = this.room.weather === 'rain' ? 'clear' : 'rain';
+        this.net.updateRoomOptions({ weather: nextWeather });
+      }
+    });
+
+    document.querySelectorAll('.qc-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.net.sendChat(btn.dataset.msg);
+      });
+    });
+
+    // Color swatches
+    const swatches = document.querySelectorAll('.swatch');
+    swatches.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        swatches.forEach((s) => s.classList.remove('active'));
+        btn.classList.add('active');
+        this.playerColor = btn.dataset.color;
+        if (this.player) {
+          this.player.color = this.playerColor;
+          this.player.visual.bodyMat.color.set(this.playerColor);
+          this.player.visual.underglowMat.color.set(this.playerColor);
+        }
+      });
+    });
+
+    const getDriverName = () => document.getElementById('player-name-input').value.trim() || 'Driver';
+
+    document.getElementById('create-room-btn').addEventListener('click', async () => {
+      mpError.classList.add('hidden');
+      try {
+        await this.net.connect();
+        this.net.createRoom(getDriverName(), this.playerColor, this.selectedTrackId, this.playerClass, this.weather, true);
+      } catch {
+        mpError.textContent = 'Could not connect to multiplayer server. Make sure "npm run server" is running.';
+        mpError.classList.remove('hidden');
+      }
+    });
+
+    document.getElementById('join-room-btn').addEventListener('click', async () => {
+      mpError.classList.add('hidden');
+      const code = document.getElementById('room-code-input').value.trim().toUpperCase();
+      if (!code) {
+        mpError.textContent = 'Please enter a room code.';
+        mpError.classList.remove('hidden');
+        return;
+      }
+      try {
+        await this.net.connect();
+        this.net.joinRoom(code, getDriverName(), this.playerColor, this.playerClass);
+      } catch {
+        mpError.textContent = 'Could not connect to multiplayer server.';
+        mpError.classList.remove('hidden');
+      }
+    });
+
+    document.getElementById('copy-code-btn').addEventListener('click', () => {
+      if (this.room) {
+        navigator.clipboard?.writeText(this.room.code);
+        const btn = document.getElementById('copy-code-btn');
+        btn.textContent = 'COPIED!';
+        setTimeout(() => { btn.textContent = 'COPY'; }, 1400);
+      }
+    });
+
+    document.getElementById('lobby-start-btn').addEventListener('click', () => this.net.startRace());
+
+    document.getElementById('leave-room-btn').addEventListener('click', () => {
+      this.net.leaveRoom();
+      this.isMultiplayer = false;
+      this.room = null;
+      this.state = 'menu';
+      lobbyScreen.classList.add('hidden');
+      startScreen.classList.remove('hidden');
+      this.setupRacers();
+    });
+
+    const startSoloRace = () => {
+      this.isMultiplayer = false;
+      this.sound.init();
+      startScreen.classList.add('hidden');
+      pauseScreen.classList.add('hidden');
+      finishScreen.classList.add('hidden');
+      this.beginRace();
+    };
+
+    startBtn.addEventListener('click', startSoloRace);
+    document.getElementById('play-again-btn').addEventListener('click', () => {
+      if (this.isMultiplayer && this.room) {
+        if (this.room.hostId === this.net.playerId) {
+          this.net.returnToLobby();
+        } else {
+          finishScreen.classList.add('hidden');
+          lobbyScreen.classList.remove('hidden');
+          this.state = 'lobby';
+        }
+      } else {
+        startSoloRace();
+      }
+    });
+    document.getElementById('restart-btn').addEventListener('click', startSoloRace);
+    document.getElementById('resume-btn').addEventListener('click', () => this.togglePause());
+
+    const goMenu = () => {
+      if (this.isMultiplayer) {
+        this.net.leaveRoom();
+        this.isMultiplayer = false;
+        this.room = null;
+      }
+      this.state = 'menu';
+      this.hud.showHUD(false);
+      this.hud.showCountdown(null);
+      document.getElementById('touch-controls').classList.add('hidden');
+      pauseScreen.classList.add('hidden');
+      finishScreen.classList.add('hidden');
+      lobbyScreen.classList.add('hidden');
+      startScreen.classList.remove('hidden');
+      this.sound.updateEngine(0, false, false, false, false, false);
+      this.setupRacers();
+    };
+
+    document.getElementById('quit-btn').addEventListener('click', goMenu);
+    document.getElementById('finish-menu-btn').addEventListener('click', goMenu);
+  }
+
+  bindInput() {
+    window.addEventListener('keydown', (e) => {
+      this.keys.add(e.code);
+
+      if (e.code === 'KeyC' && (this.state === 'racing' || this.state === 'countdown')) {
+        this.cameraMode = (this.cameraMode + 1) % 3;
+      }
+      if (e.code === 'KeyE' && this.state === 'racing') {
+        this.activatePlayerPowerup();
+      }
+      if (e.code === 'KeyT' && this.state === 'racing') {
+        this.touchEnabled = !this.touchEnabled;
+        document.getElementById('touch-controls').classList.toggle('hidden', !this.touchEnabled);
+      }
+      if (e.code === 'KeyM') {
+        this.sound.toggleMute();
+      }
+      if ((e.code === 'Escape' || e.code === 'KeyP') && !this.isMultiplayer && (this.state === 'racing' || this.state === 'paused')) {
+        this.togglePause();
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      this.keys.delete(e.code);
+    });
+  }
+
+  bindTouchControls() {
+    const bindHold = (id, key) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const down = (e) => { e.preventDefault(); this.touch[key] = true; };
+      const up = (e) => { e.preventDefault(); this.touch[key] = false; };
+      el.addEventListener('pointerdown', down);
+      el.addEventListener('pointerup', up);
+      el.addEventListener('pointerleave', up);
+      el.addEventListener('pointercancel', up);
+    };
+    bindHold('t-left', 'left');
+    bindHold('t-right', 'right');
+    bindHold('t-gas', 'gas');
+    bindHold('t-brake', 'brake');
+    bindHold('t-drift', 'drift');
+    bindHold('t-nitro', 'nitro');
+
+    document.getElementById('t-powerup')?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if (this.state === 'racing') this.activatePlayerPowerup();
+    });
+  }
+
+  activatePlayerPowerup() {
+    const type = this.player?.powerup;
+    if (!type) return;
+    this.player.powerup = null;
+
+    if (type === 'MEGA_NITRO') {
+      this.player.nitro = 100;
+      this.player.miniTurboTimer = 2.2;
+      this.sound.playBoostPad();
+      this.hud.flashLapBanner('MEGA NITRO!');
+    } else if (type === 'SHIELD') {
+      this.player.shieldTimer = 5.5;
+      this.sound.playLapChime();
+      this.hud.flashLapBanner('SHIELD ACTIVE!');
+    } else if (type === 'OIL') {
+      const forward = new THREE.Vector3(Math.sin(this.player.heading), 0, Math.cos(this.player.heading));
+      const dropPos = this.player.position.clone().addScaledVector(forward, -3.5);
+      this.extras.spawnOilSlick(dropPos);
+      this.sound.playGearShift();
+      if (this.isMultiplayer) {
+        this.net.sendPowerupEvent({ kind: 'OIL', x: dropPos.x, z: dropPos.z });
+      }
+    } else if (type === 'EMP') {
+      this.extras.spawnShockwave(this.player.position);
+      this.sound.playBoostPad();
+      this.hud.flashLapBanner('EMP BLAST!');
+      for (const r of this.racers) {
+        if (r === this.player || r.isRemote || r.shieldTimer > 0) continue;
+        if (r.position.distanceTo(this.player.position) < 22) {
+          r.empSlowTimer = 2.5;
+        }
+      }
+      if (this.isMultiplayer) {
+        this.net.sendPowerupEvent({ kind: 'EMP', x: this.player.position.x, z: this.player.position.z });
+      }
+    }
+  }
+
+  togglePause() {
+    if (this.isMultiplayer) return;
+    const pauseScreen = document.getElementById('pause-screen');
+    if (this.state === 'racing') {
+      this.state = 'paused';
+      pauseScreen.classList.remove('hidden');
+      this.sound.updateEngine(0, false, false, false, false, false);
+    } else if (this.state === 'paused') {
+      this.state = 'racing';
+      pauseScreen.classList.add('hidden');
+    }
+  }
+
+  beginRace() {
+    this.setupRacers();
+    this.ghostCar.resetRecording();
+    this.raceElapsed = 0;
+    this.countdownTimer = 3.2;
+    this.lastCountdownDigit = null;
+    this.lastGear = 1;
+    this.speedTrapTriggered = false;
+    this.state = 'countdown';
+    this.hud.showHUD(true);
+    document.getElementById('touch-controls').classList.toggle('hidden', !this.touchEnabled);
+    this.hud.update(this.player, this.racers, this.racers.length, TOTAL_LAPS, 0);
+  }
+
+  getPlayerInput() {
+    let throttle = 0;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp') || this.touch.gas) throttle += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown') || this.touch.brake) throttle -= 1;
+
+    let steer = 0;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft') || this.touch.left) steer += 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight') || this.touch.right) steer -= 1;
+
+    return {
+      throttle,
+      steer,
+      drift: this.keys.has('Space') || this.touch.drift,
+      boost: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touch.nitro,
+    };
+  }
+
+  resolveCarCollisions() {
+    const minDist = 2.6;
+    for (let i = 0; i < this.racers.length; i++) {
+      for (let j = i + 1; j < this.racers.length; j++) {
+        const a = this.racers[i];
+        const b = this.racers[j];
+        const dx = b.position.x - a.position.x;
+        const dz = b.position.z - a.position.z;
+        const distSq = dx * dx + dz * dz;
+
+        if (distSq > 0.001 && distSq < minDist * minDist) {
+          const dist = Math.sqrt(distSq);
+          const nx = dx / dist;
+          const nz = dz / dist;
+          const overlap = (minDist - dist) * 0.5;
+
+          if (!a.isRemote) {
+            a.position.x -= nx * overlap;
+            a.position.z -= nz * overlap;
+          }
+          if (!b.isRemote) {
+            b.position.x += nx * overlap;
+            b.position.z += nz * overlap;
+          }
+
+          const rvx = b.velocity.x - a.velocity.x;
+          const rvz = b.velocity.z - a.velocity.z;
+          const velAlongNormal = rvx * nx + rvz * nz;
+          if (velAlongNormal < 0) {
+            const impulse = -0.8 * velAlongNormal;
+            if (!a.isRemote) {
+              a.velocity.x -= impulse * nx;
+              a.velocity.z -= impulse * nz;
+            }
+            if (!b.isRemote) {
+              b.velocity.x += impulse * nx;
+              b.velocity.z += impulse * nz;
+            }
+            if ((a.isPlayer || b.isPlayer) && Math.abs(velAlongNormal) > 4) {
+              this.sound.playCollision();
+            }
+          }
+        }
+      }
+    }
+  }
+
+  getSortedStandings() {
+    return [...this.racers].sort((a, b) => {
+      if (a.finished && b.finished) return a.finishTime - b.finishTime;
+      if (a.finished) return -1;
+      if (b.finished) return 1;
+      return b.totalProgress - a.totalProgress;
+    });
+  }
+
+  finishRace() {
+    this.state = 'finished';
+    this.sound.updateEngine(0, false, false, false, false, false);
+    this.sound.playFinishFanfare();
+    this.particles.emitFireworks(this.trackData.samples[0].point);
+    this.hud.showHUD(false);
+    document.getElementById('touch-controls').classList.add('hidden');
+
+    if (this.isMultiplayer) {
+      this.sendPlayerNetworkState();
+    }
+
+    const standings = this.getSortedStandings();
+    const rank = standings.indexOf(this.player) + 1;
+    const ordinals = ['1ST', '2ND', '3RD', '4TH', '5TH', '6TH'];
+
+    document.getElementById('finish-title').textContent =
+      this.gameMode === 'timetrial' ? 'TIME TRIAL COMPLETE!' : `${ordinals[rank - 1] || `${rank}TH`} PLACE!`;
+    document.getElementById('finish-total-time').textContent = formatTime(this.player.finishTime);
+    document.getElementById('finish-best-lap').textContent = formatTime(this.player.bestLapTime);
+
+    const playAgainBtn = document.getElementById('play-again-btn');
+    playAgainBtn.textContent = this.isMultiplayer ? 'BACK TO LOBBY' : 'RACE AGAIN';
+
+    const list = document.getElementById('standings-list');
+    list.innerHTML = '';
+    standings.forEach((r, idx) => {
+      const row = document.createElement('div');
+      row.className = `standing-row${r.isPlayer ? ' player' : ''}`;
+      const timeLabel = r.finished ? formatTime(r.finishTime) : 'Racing';
+      row.innerHTML = `<span>#${idx + 1} &nbsp; ${r.name}</span><span class="mono">${timeLabel}</span>`;
+      list.appendChild(row);
+    });
+
+    document.getElementById('finish-screen').classList.remove('hidden');
+  }
+
+  sendPlayerNetworkState() {
+    if (!this.isMultiplayer || !this.net.connected) return;
+    this.net.sendState({
+      x: this.player.position.x,
+      z: this.player.position.z,
+      heading: this.player.heading,
+      speed: this.player.speed,
+      steerAngle: this.player.steerAngle,
+      isBoosting: this.player.isBoosting,
+      isDrifting: this.player.isDrifting,
+      isBraking: this.player.isBraking,
+      lap: this.player.lap,
+      trackIndex: this.player.trackIndex,
+      totalProgress: this.player.totalProgress,
+      finished: this.player.finished,
+      finishTime: this.player.finishTime,
+    });
+  }
+
+  attachHeadlights(racer) {
+    if (!this.trackData?.preset?.isNight) return;
+    const beam = new THREE.SpotLight(0xfef9c3, 4.5, 95, Math.PI / 5, 0.45, 1.2);
+    beam.position.set(0, 1.1, 2.0);
+    const target = new THREE.Object3D();
+    target.position.set(0, 0, 26);
+    racer.mesh.add(target);
+    beam.target = target;
+    racer.mesh.add(beam);
+  }
+
+  emitCarParticles(racer) {
+    if (!racer.isDrifting && !racer.isBoosting) return;
+    const forward = new THREE.Vector3(Math.sin(racer.heading), 0, Math.cos(racer.heading));
+    const right = new THREE.Vector3(Math.cos(racer.heading), 0, -Math.sin(racer.heading));
+
+    if (racer.isDrifting && Math.abs(racer.speed) > 15 && Math.random() < 0.75) {
+      const sparkColor = racer.driftCharge >= 1.5 ? 0xc084fc : (racer.driftCharge >= 0.75 ? 0xf97316 : 0xe2e8f0);
+      for (const side of [-0.95, 0.95]) {
+        const p = racer.position.clone().addScaledVector(forward, -1.5).addScaledVector(right, side);
+        p.y = 0.25;
+        this.particles.emit(p, new THREE.Vector3((Math.random() - 0.5) * 2.4, 1.3, (Math.random() - 0.5) * 2.4), sparkColor, 0.42, 1.05);
+        if (Math.random() < 0.65) this.skidMarks.addMark(p, racer.heading);
+      }
+    }
+
+    if (racer.isBoosting && Math.random() < 0.9) {
+      const p = racer.position.clone().addScaledVector(forward, -2.4);
+      p.y = 0.4;
+      const sparkVel = forward.clone().multiplyScalar(-6).add(new THREE.Vector3((Math.random() - 0.5) * 2, 0.8, (Math.random() - 0.5) * 2));
+      this.particles.emit(p, sparkVel, 0x38bdf8, 0.25, 0.75);
+
+      if (racer.isPlayer) {
+        const streakPos = racer.position.clone()
+          .addScaledVector(forward, 12 + Math.random() * 8)
+          .addScaledVector(right, (Math.random() - 0.5) * 14);
+        streakPos.y = 0.8 + Math.random() * 3.5;
+        this.particles.emit(streakPos, forward.clone().multiplyScalar(-28), 0xe0f2fe, 0.22, 0.45);
+      }
+    }
+  }
+
+  animateCrowd(timeSec) {
+    for (const person of this.crowdMembers) {
+      const { baseY, phase, speed } = person.userData;
+      person.position.y = baseY + Math.max(0, Math.sin(timeSec * speed + phase)) * 0.28;
+    }
+  }
+
+  updateCamera(dt) {
+    const forward = new THREE.Vector3(Math.sin(this.player.heading), 0, Math.cos(this.player.heading));
+    const targetPos = new THREE.Vector3();
+    const targetLook = new THREE.Vector3();
+
+    if (this.cameraMode === 0) {
+      targetPos.copy(this.player.position).addScaledVector(forward, -8.8).add(new THREE.Vector3(0, 4.0, 0));
+      targetLook.copy(this.player.position).addScaledVector(forward, 10).add(new THREE.Vector3(0, 1.1, 0));
+    } else if (this.cameraMode === 1) {
+      targetPos.copy(this.player.position).addScaledVector(forward, -13.5).add(new THREE.Vector3(0, 6.2, 0));
+      targetLook.copy(this.player.position).addScaledVector(forward, 12).add(new THREE.Vector3(0, 1.0, 0));
+    } else {
+      targetPos.copy(this.player.position).addScaledVector(forward, 0.9).add(new THREE.Vector3(0, 1.55, 0));
+      targetLook.copy(this.player.position).addScaledVector(forward, 22).add(new THREE.Vector3(0, 1.2, 0));
+    }
+
+    const posLerp = this.cameraMode === 2 ? 1 : 1 - Math.exp(-9 * dt);
+    const lookLerp = this.cameraMode === 2 ? 1 : 1 - Math.exp(-12 * dt);
+
+    this.camPos.lerp(targetPos, posLerp);
+    this.camLook.lerp(targetLook, lookLerp);
+
+    if (this.camShake > 0.001) {
+      this.camera.position.set(
+        this.camPos.x + (Math.random() - 0.5) * this.camShake,
+        this.camPos.y + (Math.random() - 0.5) * this.camShake,
+        this.camPos.z + (Math.random() - 0.5) * this.camShake
+      );
+      this.camShake *= Math.max(0, 1 - 10 * dt);
+    } else {
+      this.camera.position.copy(this.camPos);
+    }
+    this.camera.lookAt(this.camLook);
+
+    const speedRatio = Math.min(1, Math.abs(this.player.speed) / 70);
+    const targetFov = 62 + speedRatio * 14 + (this.player.isBoosting ? 9 : 0);
+    this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 8);
+    this.camera.updateProjectionMatrix();
+  }
+
+  animate() {
+    requestAnimationFrame(this.animate);
+    const dt = Math.min(this.clock.getDelta(), 0.05);
+    const nowSec = performance.now() * 0.001;
+
+    this.animateCrowd(nowSec);
+    this.particles.update(dt);
+    this.skidMarks.update(dt);
+
+    if (this.state === 'menu' || this.state === 'lobby') {
+      const t = nowSec * 0.25;
+      this.camera.position.set(
+        this.player.position.x + Math.cos(t) * 16,
+        6.5,
+        this.player.position.z + Math.sin(t) * 16
+      );
+      this.camera.lookAt(this.player.position.x, 1.2, this.player.position.z);
+    } else if (this.state === 'countdown') {
+      this.countdownTimer -= dt;
+      const digit = this.countdownTimer > 0.6 ? String(Math.ceil(this.countdownTimer - 0.5)) : 'GO!';
+      if (digit !== this.lastCountdownDigit) {
+        this.lastCountdownDigit = digit;
+        this.sound.playCountdown(digit === 'GO!');
+      }
+      const litCount = digit === 'GO!' ? 0 : Math.min(5, Math.ceil((3.2 - this.countdownTimer) * 2));
+      this.startLights.forEach((mat, i) => {
+        mat.emissiveIntensity = i < litCount ? 3.5 : 0.1;
+      });
+      this.hud.showCountdown(digit);
+      this.updateCamera(dt);
+
+      if (this.countdownTimer <= 0) {
+        this.state = 'racing';
+        this.hud.showCountdown(null);
+      }
+    } else if (this.state === 'racing') {
+      this.raceElapsed += dt;
+      const isRain = this.weather === 'rain';
+
+      const playerInput = this.getPlayerInput();
+      this.player.update(
+        dt,
+        playerInput,
+        this.raceElapsed,
+        TOTAL_LAPS,
+        (racer, finished) => {
+          if (this.gameMode === 'timetrial') {
+            this.ghostCar.commitBestLap();
+          }
+          if (finished) {
+            this.finishRace();
+          } else {
+            this.sound.playLapChime();
+            this.speedTrapTriggered = false;
+            this.hud.flashLapBanner(racer.lap === TOTAL_LAPS ? 'FINAL LAP!' : `LAP ${racer.lap}`);
+          }
+        },
+        this.racers,
+        isRain
+      );
+
+      if (this.gameMode === 'timetrial') {
+        this.ghostCar.record(dt, this.player.position, this.player.heading);
+        this.ghostCar.updatePlayback(this.raceElapsed - this.player.lapStartTime);
+      }
+
+      // Speed Trap Camera check at 10% of track
+      const trapIdx = Math.floor(this.trackData.sampleCount * 0.1);
+      if (!this.speedTrapTriggered && Math.abs(this.player.trackIndex - trapIdx) < 4) {
+        this.speedTrapTriggered = true;
+        const kmh = Math.round(Math.abs(this.player.speed) * 3.6);
+        this.hud.flashLapBanner(`SPEED TRAP: ${kmh} KM/H!`);
+      }
+
+      if (this.player.hitWall) {
+        this.sound.playCollision();
+        this.camShake = 0.45;
+      }
+      if (this.player.hitBoostPad) {
+        this.sound.playBoostPad();
+        this.hud.flashLapBanner('NITRO BOOST!');
+        this.camShake = 0.28;
+      }
+      if (this.player.justTriggeredDriftTurbo) {
+        this.sound.playBoostPad();
+        this.hud.flashLapBanner('DRIFT TURBO!');
+      }
+      if (this.player.isBoosting) {
+        this.camShake = Math.max(this.camShake, 0.08);
+      }
+
+      const kmh = Math.abs(this.player.speed) * 3.6;
+      const gear = kmh > 210 ? 6 : kmh > 165 ? 5 : kmh > 120 ? 4 : kmh > 75 ? 3 : kmh > 35 ? 2 : 1;
+      if (gear > this.lastGear) this.sound.playGearShift();
+      this.lastGear = gear;
+
+      this.emitCarParticles(this.player);
+
+      for (const racer of this.racers) {
+        if (racer.isPlayer) continue;
+        if (racer.isRemote) {
+          racer.update(dt);
+        } else {
+          const aiInput = computeAIInput(racer, dt, this.player.totalProgress);
+          racer.update(dt, aiInput, this.raceElapsed, TOTAL_LAPS, null, this.racers, isRain);
+        }
+        this.emitCarParticles(racer);
+      }
+
+      this.extras.update(
+        dt,
+        nowSec,
+        this.racers,
+        this.player.position,
+        (type) => {
+          this.sound.playLapChime();
+          this.hud.flashLapBanner(`GOT ${POWERUP_LABELS[type]}!`);
+        },
+        () => {
+          this.sound.playCollision();
+          this.hud.flashLapBanner('OIL SLIP!');
+          this.camShake = 0.35;
+        }
+      );
+
+      this.resolveCarCollisions();
+
+      if (this.isMultiplayer) {
+        this.netSyncAccum += dt;
+        if (this.netSyncAccum >= 0.04) {
+          this.netSyncAccum = 0;
+          this.sendPlayerNetworkState();
+        }
+      }
+
+      const nearCrowd = this.player.trackIndex < 35 || this.player.trackIndex > this.trackData.sampleCount - 35;
+      this.sound.updateEngine(
+        this.player.speed,
+        this.player.isBoosting,
+        this.player.isDrifting,
+        this.player.onCurb,
+        nearCrowd,
+        true
+      );
+
+      const standings = this.getSortedStandings();
+      const rank = standings.indexOf(this.player) + 1;
+      this.hud.update(this.player, this.racers, rank, TOTAL_LAPS, this.raceElapsed);
+      this.updateCamera(dt);
+    }
+
+    this.renderer.render(this.scene, this.camera);
+  }
+}
+
+new RacingGame();
