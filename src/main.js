@@ -1081,7 +1081,8 @@ class RacingGame {
         this.player.position,
         (type) => {
           this.sound.playLapChime();
-          this.hud.flashLapBanner(`GOT ${POWERUP_LABELS[type]}!`);
+          const shortLabels = { EMP: 'EMP', SHIELD: 'SHIELD', OIL: 'OIL', MEGA_NITRO: 'NITRO' };
+          this.hud.flashLapBanner(`+ ${shortLabels[type] || type}`);
         },
         () => {
           this.sound.playCollision();

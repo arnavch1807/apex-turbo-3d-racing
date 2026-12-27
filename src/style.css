@@ -305,17 +305,18 @@ html, body {
 
 #lap-banner {
   position: absolute;
-  top: 110px;
+  top: 68px;
   left: 50%;
   transform: translateX(-50%);
   font-family: 'Orbitron', sans-serif;
-  font-size: 32px;
-  font-weight: 900;
-  letter-spacing: 0.1em;
-  padding: 8px 28px;
-  background: linear-gradient(90deg, rgba(239, 68, 68, 0.9), rgba(249, 115, 22, 0.9));
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  padding: 5px 16px;
+  background: linear-gradient(90deg, rgba(239, 68, 68, 0.88), rgba(249, 115, 22, 0.88));
   border-radius: 999px;
-  box-shadow: 0 10px 30px rgba(239, 68, 68, 0.45);
+  box-shadow: 0 6px 18px rgba(239, 68, 68, 0.35);
 }
 
 @keyframes popIn {
@@ -477,8 +478,10 @@ html, body {
 
 .touch-left, .touch-right {
   display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   pointer-events: auto;
 }
 
@@ -623,19 +626,31 @@ html, body {
   }
 
   .touch-btn {
-    width: 56px;
-    height: 56px;
-    font-size: 16px;
+    width: 48px;
+    height: 48px;
+    font-size: 15px;
   }
 
   .touch-btn.small {
-    width: 46px;
-    height: 46px;
-    font-size: 9px;
+    width: 42px;
+    height: 42px;
+    font-size: 12px;
+  }
+
+  .touch-btn.nitro {
+    width: 52px;
+    height: 52px;
+    font-size: 10px;
   }
 
   .touch-left, .touch-right {
-    gap: 7px;
+    gap: 6px;
+  }
+
+  #lap-banner {
+    top: 56px;
+    font-size: 12px;
+    padding: 4px 12px;
   }
 
   .menu-panel {
