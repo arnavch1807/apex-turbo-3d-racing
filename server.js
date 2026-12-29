@@ -44,6 +44,8 @@ function serializeRoom(room) {
       id: p.id,
       name: p.name,
       color: p.color,
+      accent: p.accent || '#f8fafc',
+      helmet: p.helmet || '#facc15',
       carClass: p.carClass || 'speedster',
       slot: idx,
     })),
@@ -145,7 +147,9 @@ wss.on('connection', (ws) => {
       room.players.set(playerId, {
         id: playerId,
         name: String(msg.name || 'Driver').slice(0, 16),
-        color: msg.color || '#ef4444',
+        color: msg.color || '#1e293b',
+        accent: msg.accent || '#ef4444',
+        helmet: msg.helmet || '#facc15',
         carClass: msg.carClass || 'speedster',
         ws,
       });
@@ -172,6 +176,8 @@ wss.on('connection', (ws) => {
         id: playerId,
         name: String(msg.name || 'Driver').slice(0, 16),
         color: msg.color || '#3b82f6',
+        accent: msg.accent || '#f8fafc',
+        helmet: msg.helmet || '#facc15',
         carClass: msg.carClass || 'speedster',
         ws,
       });

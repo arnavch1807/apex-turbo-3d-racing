@@ -106,12 +106,12 @@ export class NetworkClient {
     }
   }
 
-  createRoom(name, color, trackId, carClass, weather, fillAi) {
-    this.send('create_room', { name, color, trackId, carClass, weather, fillAi });
+  createRoom(name, color, trackId, carClass, weather, fillAi, accent, helmet) {
+    this.send('create_room', { name, color, trackId, carClass, weather, fillAi, accent, helmet });
   }
 
-  joinRoom(code, name, color, carClass) {
-    this.send('join_room', { code, name, color, carClass });
+  joinRoom(code, name, color, carClass, accent, helmet) {
+    this.send('join_room', { code, name, color, carClass, accent, helmet });
   }
 
   updatePlayer(name, color) {
@@ -155,7 +155,7 @@ export class NetworkClient {
  * Smoothly interpolated 3D representation of a remote multiplayer car.
  */
 export class RemoteRacer {
-  constructor({ id, name, color, trackData, startIndex, lateralOffset }) {
+  constructor({ id, name, color, accent = '#f8fafc', helmet = '#facc15', trackData, startIndex, lateralOffset }) {
     this.id = id;
     this.name = name;
     this.color = color;
@@ -163,7 +163,7 @@ export class RemoteRacer {
     this.isRemote = true;
     this.trackData = trackData;
 
-    this.visual = createCarMesh(color);
+    this.visual = createCarMesh(color, accent, helmet);
     this.mesh = this.visual.mesh;
 
     // Floating name badge above car

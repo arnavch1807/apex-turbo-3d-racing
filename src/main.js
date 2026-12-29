@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createTrackData, buildTrackScene } from './track.js';
-import { Racer, computeAIInput } from './car.js';
+import { Racer, computeAIInput, F1_DRIVERS } from './car.js';
 import { SoundEngine } from './audio.js';
 import { HUDController, formatTime } from './hud.js';
 import { ParticleSystem, SkidMarkSystem } from './particles.js';
@@ -20,8 +20,9 @@ class RacingGame {
     this.container = document.getElementById('game-container');
     this.state = 'menu'; // menu | lobby | countdown | racing | paused | finished
     this.gameMode = 'solo'; // solo | timetrial | multi
-    this.playerColor = '#ef4444';
-    this.playerClass = 'speedster';
+    this.selectedDriver = F1_DRIVERS[0];
+    this.playerColor = this.selectedDriver.color;
+    this.playerClass = this.selectedDriver.carClass;
     this.selectedTrackId = 'grand_prix';
     this.weather = 'clear';
     this.cameraMode = 0;
@@ -283,12 +284,16 @@ class RacingGame {
     this.racers = [];
     this.remoteRacers.clear();
 
+    const aiDrivers = F1_DRIVERS.filter((d) => d.id !== this.selectedDriver.id);
+
     if (this.isMultiplayer && this.room) {
       const myInfo = this.room.players.find((p) => p.id === this.net.playerId) || {
         id: this.net.playerId,
-        name: 'You',
-        color: this.playerColor,
-        carClass: this.playerClass,
+        name: this.selectedDriver.name,
+        color: this.selectedDriver.color,
+        accent: this.selectedDriver.accent,
+        helmet: this.selectedDriver.helmet,
+        carClass: this.selectedDriver.carClass,
         slot: 0,
       };
       const mySlot = this.getGridSlot(myInfo.slot);
@@ -297,6 +302,8 @@ class RacingGame {
         id: myInfo.id,
         name: myInfo.name,
         color: myInfo.color,
+        accent: myInfo.accent,
+        helmet: myInfo.helmet,
         carClass: myInfo.carClass || this.playerClass,
         isPlayer: true,
         trackData: this.trackData,
@@ -314,6 +321,8 @@ class RacingGame {
           id: p.id,
           name: p.name,
           color: p.color,
+          accent: p.accent,
+          helmet: p.helmet,
           trackData: this.trackData,
           startIndex: slot.idx,
           lateralOffset: slot.lat,
@@ -323,22 +332,23 @@ class RacingGame {
         this.remoteRacers.set(p.id, remote);
       }
 
-      // Optional AI Bot Fill in Multiplayer (driven by host, or local filler if enabled)
       if (this.room.fillAi) {
         const needed = Math.max(0, 4 - this.room.players.length);
         for (let i = 0; i < needed; i++) {
-          const ai = AI_ROSTER[i % AI_ROSTER.length];
+          const drv = aiDrivers[i % aiDrivers.length];
           const slot = this.getGridSlot(this.room.players.length + i);
           const bot = new Racer({
             id: `mp-ai-${i}`,
-            name: `${ai.name} (AI)`,
-            color: ai.color,
-            carClass: ai.carClass,
+            name: `${drv.name} (AI)`,
+            color: drv.color,
+            accent: drv.accent,
+            helmet: drv.helmet,
+            carClass: drv.carClass,
             isPlayer: false,
             trackData: this.trackData,
             startIndex: slot.idx,
             lateralOffset: slot.lat,
-            aiSkill: ai.aiSkill,
+            aiSkill: 0.96 - i * 0.03,
           });
           this.scene.add(bot.mesh);
           this.racers.push(bot);
@@ -348,9 +358,11 @@ class RacingGame {
       const slot = this.getGridSlot(0);
       this.player = new Racer({
         id: 'player',
-        name: 'You',
-        color: this.playerColor,
-        carClass: this.playerClass,
+        name: this.selectedDriver.name,
+        color: this.selectedDriver.color,
+        accent: this.selectedDriver.accent,
+        helmet: this.selectedDriver.helmet,
+        carClass: this.selectedDriver.carClass,
         isPlayer: true,
         trackData: this.trackData,
         startIndex: slot.idx,
@@ -363,9 +375,11 @@ class RacingGame {
       const playerSlot = this.getGridSlot(3);
       this.player = new Racer({
         id: 'player',
-        name: 'You',
-        color: this.playerColor,
-        carClass: this.playerClass,
+        name: `${this.selectedDriver.name} (You)`,
+        color: this.selectedDriver.color,
+        accent: this.selectedDriver.accent,
+        helmet: this.selectedDriver.helmet,
+        carClass: this.selectedDriver.carClass,
         isPlayer: true,
         trackData: this.trackData,
         startIndex: playerSlot.idx,
@@ -375,22 +389,25 @@ class RacingGame {
       this.scene.add(this.player.mesh);
       this.racers.push(this.player);
 
-      AI_ROSTER.forEach((ai, i) => {
+      for (let i = 0; i < 3; i++) {
+        const drv = aiDrivers[i];
         const slot = this.getGridSlot(i);
         const racer = new Racer({
-          id: ai.id,
-          name: ai.name,
-          color: ai.color,
-          carClass: ai.carClass,
+          id: drv.id,
+          name: drv.name,
+          color: drv.color,
+          accent: drv.accent,
+          helmet: drv.helmet,
+          carClass: drv.carClass,
           isPlayer: false,
           trackData: this.trackData,
           startIndex: slot.idx,
           lateralOffset: slot.lat,
-          aiSkill: ai.aiSkill,
+          aiSkill: 0.98 - i * 0.035,
         });
         this.scene.add(racer.mesh);
         this.racers.push(racer);
-      });
+      }
     }
 
     this.snapCameraToPlayer();
@@ -453,12 +470,18 @@ class RacingGame {
       });
     });
 
-    // Car class selector
-    document.querySelectorAll('#class-selector .track-btn').forEach((btn) => {
+    // F1 Driver selector
+    document.querySelectorAll('#driver-selector .driver-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        document.querySelectorAll('#class-selector .track-btn').forEach((b) => b.classList.remove('active'));
+        document.querySelectorAll('#driver-selector .driver-btn').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
-        this.playerClass = btn.dataset.class;
+        const drv = F1_DRIVERS.find((d) => d.id === btn.dataset.driver) || F1_DRIVERS[0];
+        this.selectedDriver = drv;
+        this.playerColor = drv.color;
+        this.playerClass = drv.carClass;
+        if (this.player) {
+          this.player.applyLivery(drv);
+        }
       });
     });
 
@@ -490,22 +513,7 @@ class RacingGame {
       });
     });
 
-    // Color swatches
-    const swatches = document.querySelectorAll('.swatch');
-    swatches.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        swatches.forEach((s) => s.classList.remove('active'));
-        btn.classList.add('active');
-        this.playerColor = btn.dataset.color;
-        if (this.player) {
-          this.player.color = this.playerColor;
-          this.player.visual.bodyMat.color.set(this.playerColor);
-          this.player.visual.underglowMat.color.set(this.playerColor);
-        }
-      });
-    });
-
-    const getDriverName = () => document.getElementById('player-name-input').value.trim() || 'Driver';
+    const getDriverName = () => document.getElementById('player-name-input').value.trim() || this.selectedDriver.name;
 
     const showConnectError = async () => {
       try {
@@ -526,7 +534,16 @@ class RacingGame {
       mpError.classList.add('hidden');
       try {
         await this.net.connect();
-        this.net.createRoom(getDriverName(), this.playerColor, this.selectedTrackId, this.playerClass, this.weather, true);
+        this.net.createRoom(
+          getDriverName(),
+          this.selectedDriver.color,
+          this.selectedTrackId,
+          this.selectedDriver.carClass,
+          this.weather,
+          true,
+          this.selectedDriver.accent,
+          this.selectedDriver.helmet
+        );
       } catch {
         await showConnectError();
       }
@@ -542,7 +559,14 @@ class RacingGame {
       }
       try {
         await this.net.connect();
-        this.net.joinRoom(code, getDriverName(), this.playerColor, this.playerClass);
+        this.net.joinRoom(
+          code,
+          getDriverName(),
+          this.selectedDriver.color,
+          this.selectedDriver.carClass,
+          this.selectedDriver.accent,
+          this.selectedDriver.helmet
+        );
       } catch {
         await showConnectError();
       }
