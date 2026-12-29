@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 
-export const ROAD_WIDTH = 16;
-export const CURB_WIDTH = 1.4;
-export const WALL_OFFSET = ROAD_WIDTH / 2 + CURB_WIDTH + 2.2;
+export const ROAD_WIDTH = 24;
+export const CURB_WIDTH = 1.6;
+export const WALL_OFFSET = ROAD_WIDTH / 2 + CURB_WIDTH + 2.5;
 
 export const TRACK_PRESETS = {
   grand_prix: {

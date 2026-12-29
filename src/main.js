@@ -273,7 +273,7 @@ class RacingGame {
     const col = slotIndex % 2;
     return {
       idx: (n - 6 - row * 6) % n,
-      lat: col === 0 ? -3.2 : 3.2,
+      lat: col === 0 ? -4.4 : 4.4,
     };
   }
 

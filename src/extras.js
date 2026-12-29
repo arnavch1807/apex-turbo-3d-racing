@@ -44,7 +44,7 @@ export class RaceExtrasManager {
 
     for (const idx of indices) {
       const s = samples[idx];
-      for (const lat of [-3.5, 3.5]) {
+      for (const lat of [-5.5, 5.5]) {
         const mesh = new THREE.Mesh(boxGeo, boxMat);
         const pos = s.point.clone().addScaledVector(s.right, lat);
         mesh.position.set(pos.x, 1.15, pos.z);
