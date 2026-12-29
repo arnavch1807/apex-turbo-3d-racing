@@ -586,7 +586,7 @@ html, body {
   }
 
   .hud-bottom-right {
-    bottom: 148px;
+    bottom: 110px;
     right: 10px;
     width: 148px;
     padding: 8px 10px;
@@ -609,7 +609,7 @@ html, body {
   }
 
   .hud-bottom-left {
-    bottom: 148px;
+    bottom: 110px;
     left: 10px;
   }
 
@@ -622,29 +622,29 @@ html, body {
   }
 
   #touch-controls {
-    inset: auto 12px calc(12px + env(safe-area-inset-bottom)) 12px;
+    inset: auto 10px calc(12px + env(safe-area-inset-bottom)) 10px;
   }
 
   .touch-btn {
-    width: 48px;
-    height: 48px;
-    font-size: 15px;
+    width: clamp(54px, 14.5vw, 72px);
+    height: clamp(54px, 14.5vw, 72px);
+    font-size: clamp(17px, 4.2vw, 22px);
   }
 
   .touch-btn.small {
-    width: 42px;
-    height: 42px;
-    font-size: 12px;
+    width: clamp(46px, 12vw, 60px);
+    height: clamp(46px, 12vw, 60px);
+    font-size: 14px;
   }
 
   .touch-btn.nitro {
-    width: 52px;
-    height: 52px;
-    font-size: 10px;
+    width: clamp(58px, 15.5vw, 76px);
+    height: clamp(58px, 15.5vw, 76px);
+    font-size: clamp(11px, 2.8vw, 13px);
   }
 
   .touch-left, .touch-right {
-    gap: 6px;
+    gap: 8px;
   }
 
   #lap-banner {
