@@ -280,3 +280,56 @@ export class GhostCar {
     this.mesh.material.dispose();
   }
 }
+
+/**
+ * 3D Golden Crown for Crown Tag mode (floats on track or above the current holder).
+ */
+export class CrownObject {
+  constructor(scene, trackData) {
+    this.scene = scene;
+    this.trackData = trackData;
+    this.holderId = null;
+    this.stealCooldown = 0;
+
+    const group = new THREE.Group();
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.75,
+      metalness: 0.7,
+      roughness: 0.2,
+    });
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.52, 0.45, 8), goldMat);
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+    gem.position.y = 0.4;
+    group.add(base, gem);
+
+    this.mesh = group;
+    this.mesh.visible = false;
+    this.scene.add(this.mesh);
+
+    const spawnSample = trackData.samples[Math.floor(trackData.sampleCount * 0.06)];
+    this.spawnPos = spawnSample.point.clone();
+  }
+
+  reset(visible) {
+    this.holderId = null;
+    this.stealCooldown = 0;
+    this.mesh.visible = visible;
+    this.mesh.position.set(this.spawnPos.x, 1.5, this.spawnPos.z);
+  }
+
+  update(dt, timeSec, racers) {
+    if (!this.mesh.visible) return;
+    if (this.stealCooldown > 0) this.stealCooldown -= dt;
+    this.mesh.rotation.y += dt * 2.6;
+
+    const holder = this.holderId ? racers.find((r) => r.id === this.holderId && !r.eliminated) : null;
+    if (holder) {
+      this.mesh.position.set(holder.position.x, 2.25 + Math.sin(timeSec * 4) * 0.18, holder.position.z);
+    } else {
+      this.holderId = null;
+      this.mesh.position.set(this.spawnPos.x, 1.45 + Math.sin(timeSec * 3.5) * 0.25, this.spawnPos.z);
+    }
+  }
+}

@@ -28,6 +28,7 @@ export class HUDController {
     this.proxLeftEl = document.getElementById('prox-left');
     this.proxRightEl = document.getElementById('prox-right');
     this.touchPowerupEl = document.getElementById('t-powerup');
+    this.modePillEl = document.getElementById('hud-mode-pill');
 
     this.countdownOverlay = document.getElementById('countdown-overlay');
     this.countdownText = document.getElementById('countdown-text');
@@ -95,7 +96,7 @@ export class HUDController {
     }, 1800);
   }
 
-  update(player, racers, rank, totalLaps, elapsed) {
+  update(player, racers, rank, totalLaps, elapsed, modeInfo = null) {
     const kmh = Math.round(Math.abs(player.speed) * 3.6);
     this.speedEl.textContent = String(kmh);
 
@@ -146,6 +147,13 @@ export class HUDController {
     this.lapEl.innerHTML = `${Math.min(player.lap, totalLaps)}<small>/${totalLaps}</small>`;
     this.timeEl.textContent = formatTime(elapsed);
     this.bestEl.textContent = formatTime(player.bestLapTime);
+
+    if (modeInfo && modeInfo.text) {
+      this.modePillEl.classList.remove('hidden');
+      this.modePillEl.textContent = modeInfo.text;
+    } else {
+      this.modePillEl.classList.add('hidden');
+    }
 
     // Power-up display
     if (player.powerup) {

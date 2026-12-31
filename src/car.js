@@ -375,6 +375,9 @@ export class Racer {
     this.powerup = null;
     this.shieldTimer = 0;
     this.empSlowTimer = 0;
+    this.score = 0;
+    this.eliminated = false;
+    this.hasCrown = false;
 
     // Race progress state
     this.trackIndex = startIndex;
@@ -425,6 +428,10 @@ export class Racer {
     this.powerup = null;
     this.shieldTimer = 0;
     this.empSlowTimer = 0;
+    this.score = 0;
+    this.eliminated = false;
+    this.hasCrown = false;
+    this.mesh.visible = true;
 
     this.trackIndex = startIndex % samples.length;
     this.lap = 1;

@@ -37,6 +37,7 @@ function serializeRoom(room) {
     code: room.code,
     hostId: room.hostId,
     trackId: room.trackId,
+    gameMode: room.gameMode || 'race',
     weather: room.weather,
     fillAi: room.fillAi,
     state: room.state,
@@ -139,6 +140,7 @@ wss.on('connection', (ws) => {
         code,
         hostId: playerId,
         trackId: msg.trackId || 'grand_prix',
+        gameMode: msg.gameMode || 'race',
         weather: msg.weather || 'clear',
         fillAi: msg.fillAi !== undefined ? Boolean(msg.fillAi) : true,
         state: 'lobby',
@@ -199,8 +201,12 @@ wss.on('connection', (ws) => {
     } else if (type === 'update_room_options') {
       if (!currentRoom || currentRoom.hostId !== playerId) return;
       if (msg.weather) currentRoom.weather = msg.weather;
+      if (msg.gameMode) currentRoom.gameMode = msg.gameMode;
       if (typeof msg.fillAi === 'boolean') currentRoom.fillAi = msg.fillAi;
       broadcastRoom(currentRoom, 'room_state', { room: serializeRoom(currentRoom) });
+    } else if (type === 'mode_event') {
+      if (!currentRoom) return;
+      broadcastRoom(currentRoom, 'mode_event', { id: playerId, event: msg.event }, playerId);
     } else if (type === 'chat') {
       if (!currentRoom) return;
       const p = currentRoom.players.get(playerId);

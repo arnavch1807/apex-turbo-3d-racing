@@ -5,7 +5,7 @@ import { SoundEngine } from './audio.js';
 import { HUDController, formatTime } from './hud.js';
 import { ParticleSystem, SkidMarkSystem } from './particles.js';
 import { NetworkClient, RemoteRacer } from './network.js';
-import { RaceExtrasManager, GhostCar, POWERUP_LABELS } from './extras.js';
+import { RaceExtrasManager, GhostCar, CrownObject, POWERUP_LABELS } from './extras.js';
 
 const TOTAL_LAPS = 3;
 
@@ -20,6 +20,7 @@ class RacingGame {
     this.container = document.getElementById('game-container');
     this.state = 'menu'; // menu | lobby | countdown | racing | paused | finished
     this.gameMode = 'solo'; // solo | timetrial | multi
+    this.raceType = 'race'; // race | elimination | crown | drift
     this.selectedDriver = F1_DRIVERS[0];
     this.playerColor = this.selectedDriver.color;
     this.playerClass = this.selectedDriver.carClass;
@@ -48,7 +49,10 @@ class RacingGame {
     this.particles = new ParticleSystem(this.scene);
     this.skidMarks = new SkidMarkSystem(this.scene);
     this.ghostCar = new GhostCar(this.scene);
+    this.crown = null;
     this.extras = null;
+    this.koTimer = 25;
+    this.modeDuration = 90;
 
     this.trackGroup = null;
     this.crowdMembers = [];
@@ -124,10 +128,14 @@ class RacingGame {
         if (room.weather && room.weather !== this.weather) {
           this.setWeather(room.weather);
         }
+        if (room.gameMode) {
+          this.raceType = room.gameMode;
+        }
         this.renderLobby(room);
       },
       onRaceStart: (room) => {
         this.room = room;
+        this.raceType = room.gameMode || 'race';
         this.sound.init();
         document.getElementById('lobby-screen').classList.add('hidden');
         document.getElementById('finish-screen').classList.add('hidden');
@@ -174,6 +182,29 @@ class RacingGame {
           }
         }
       },
+      onModeEvent: (id, ev) => {
+        if (ev.kind === 'crown_holder' && this.crown) {
+          this.crown.holderId = ev.holderId;
+          this.crown.stealCooldown = 1.2;
+          if (ev.holderId === this.player?.id) {
+            this.hud.flashLapBanner('YOU GOT CROWN!');
+            this.sound.playLapChime();
+          }
+        } else if (ev.kind === 'eliminate') {
+          const target = this.racers.find((r) => r.id === ev.targetId);
+          if (target && !target.eliminated) {
+            target.eliminated = true;
+            target.mesh.visible = false;
+            this.particles.emitFireworks(target.position);
+            if (target === this.player) {
+              this.hud.flashLapBanner('ELIMINATED!');
+              this.finishRace();
+            } else {
+              this.hud.flashLapBanner(`${target.name} KO!`);
+            }
+          }
+        }
+      },
       onError: (message) => {
         const errEl = document.getElementById('mp-error');
         errEl.textContent = message;
@@ -193,6 +224,13 @@ class RacingGame {
     const isHost = room.hostId === this.net.playerId;
     document.getElementById('lobby-code').textContent = room.code;
     document.getElementById('lobby-track-note').textContent = isHost ? '(You select)' : '(Host selects)';
+    document.getElementById('lobby-mode-note').textContent = isHost ? '(You select)' : '(Host selects)';
+
+    document.querySelectorAll('#lobby-mode-selector .track-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.gamemode === (room.gameMode || 'race'));
+      btn.disabled = !isHost;
+      btn.style.opacity = isHost ? '1' : '0.7';
+    });
 
     const trackBtns = document.querySelectorAll('#lobby-track-selector .track-btn');
     trackBtns.forEach((btn) => {
@@ -245,6 +283,7 @@ class RacingGame {
     this.selectedTrackId = trackId;
     if (this.trackGroup) this.scene.remove(this.trackGroup);
     if (this.extras) this.extras.dispose();
+    if (this.crown) this.scene.remove(this.crown.mesh);
 
     this.trackData = createTrackData(trackId);
     const { preset } = this.trackData;
@@ -261,6 +300,7 @@ class RacingGame {
     this.startLights = built.startLights || [];
 
     this.extras = new RaceExtrasManager(this.scene, this.trackData);
+    this.crown = new CrownObject(this.scene, this.trackData);
     this.setWeather(this.weather);
 
     this.hud = new HUDController(this.trackData);
@@ -451,6 +491,24 @@ class RacingGame {
     tabSolo.addEventListener('click', () => setModeTab('solo'));
     tabTT.addEventListener('click', () => setModeTab('timetrial'));
     tabMulti.addEventListener('click', () => setModeTab('multi'));
+
+    // Solo game mode selector
+    document.querySelectorAll('#solo-mode-selector .track-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#solo-mode-selector .track-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.raceType = btn.dataset.gamemode;
+      });
+    });
+
+    // Lobby game mode selector (host only)
+    document.querySelectorAll('#lobby-mode-selector .track-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (this.room && this.room.hostId === this.net.playerId) {
+          this.net.updateRoomOptions({ gameMode: btn.dataset.gamemode });
+        }
+      });
+    });
 
     // Track selector
     document.querySelectorAll('#track-selector .track-btn').forEach((btn) => {
@@ -764,6 +822,11 @@ class RacingGame {
     this.lastCountdownDigit = null;
     this.lastGear = 1;
     this.speedTrapTriggered = false;
+    this.koTimer = 25;
+    this.modeDuration = 90;
+    if (this.crown) {
+      this.crown.reset(this.raceType === 'crown' && this.gameMode !== 'timetrial');
+    }
     this.state = 'countdown';
     this.hud.showHUD(true);
     document.getElementById('touch-controls').classList.toggle('hidden', !this.touchEnabled);
@@ -830,12 +893,37 @@ class RacingGame {
               this.sound.playCollision();
             }
           }
+
+          // Crown Tag steal on collision
+          if (this.raceType === 'crown' && this.crown && this.crown.stealCooldown <= 0) {
+            let newHolder = null;
+            if (this.crown.holderId === a.id && !b.isRemote) newHolder = b;
+            else if (this.crown.holderId === b.id && !a.isRemote) newHolder = a;
+            if (newHolder) {
+              this.crown.holderId = newHolder.id;
+              this.crown.stealCooldown = 1.2;
+              this.sound.playLapChime();
+              if (newHolder.isPlayer) this.hud.flashLapBanner('STOLE CROWN!');
+              if (this.isMultiplayer) {
+                this.net.sendModeEvent({ kind: 'crown_holder', holderId: newHolder.id });
+              }
+            }
+          }
         }
       }
     }
   }
 
   getSortedStandings() {
+    if (this.raceType === 'crown' || this.raceType === 'drift') {
+      return [...this.racers].sort((a, b) => b.score - a.score);
+    }
+    if (this.raceType === 'elimination') {
+      return [...this.racers].sort((a, b) => {
+        if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
+        return b.totalProgress - a.totalProgress;
+      });
+    }
     return [...this.racers].sort((a, b) => {
       if (a.finished && b.finished) return a.finishTime - b.finishTime;
       if (a.finished) return -1;
@@ -873,8 +961,13 @@ class RacingGame {
     standings.forEach((r, idx) => {
       const row = document.createElement('div');
       row.className = `standing-row${r.isPlayer ? ' player' : ''}`;
-      const timeLabel = r.finished ? formatTime(r.finishTime) : 'Racing';
-      row.innerHTML = `<span>#${idx + 1} &nbsp; ${r.name}</span><span class="mono">${timeLabel}</span>`;
+      let rightText = r.finished ? formatTime(r.finishTime) : 'Racing';
+      if (this.raceType === 'crown' || this.raceType === 'drift') {
+        rightText = `${Math.round(r.score)} PTS`;
+      } else if (this.raceType === 'elimination') {
+        rightText = r.eliminated ? 'KO' : 'SURVIVED';
+      }
+      row.innerHTML = `<span>#${idx + 1} &nbsp; ${r.name}</span><span class="mono">${rightText}</span>`;
       list.appendChild(row);
     });
 
@@ -897,6 +990,9 @@ class RacingGame {
       totalProgress: this.player.totalProgress,
       finished: this.player.finished,
       finishTime: this.player.finishTime,
+      score: this.player.score,
+      eliminated: this.player.eliminated,
+      hasCrown: this.crown?.holderId === this.player.id,
     });
   }
 
@@ -1088,7 +1184,7 @@ class RacingGame {
       this.emitCarParticles(this.player);
 
       for (const racer of this.racers) {
-        if (racer.isPlayer) continue;
+        if (racer.isPlayer || racer.eliminated) continue;
         if (racer.isRemote) {
           racer.update(dt);
         } else {
@@ -1096,6 +1192,88 @@ class RacingGame {
           racer.update(dt, aiInput, this.raceElapsed, TOTAL_LAPS, null, this.racers, isRain);
         }
         this.emitCarParticles(racer);
+      }
+
+      // Game Mode Updates (Knockout / Crown Tag / Drift Battle)
+      let modeInfo = null;
+      const isAuthority = !this.isMultiplayer || (this.room && this.room.hostId === this.net.playerId);
+
+      if (this.gameMode !== 'timetrial' && this.raceType === 'elimination') {
+        this.koTimer -= dt;
+        const alive = this.racers.filter((r) => !r.eliminated);
+        modeInfo = { text: `KO IN ${Math.max(0, Math.ceil(this.koTimer))}s` };
+        if (this.koTimer <= 0 && alive.length > 1 && isAuthority) {
+          this.koTimer = 25;
+          const sortedAlive = [...alive].sort((a, b) => a.totalProgress - b.totalProgress);
+          const victim = sortedAlive[0];
+          victim.eliminated = true;
+          victim.mesh.visible = false;
+          this.particles.emitFireworks(victim.position);
+          if (this.isMultiplayer) {
+            this.net.sendModeEvent({ kind: 'eliminate', targetId: victim.id });
+          }
+          if (victim === this.player) {
+            this.hud.flashLapBanner('ELIMINATED!');
+            this.finishRace();
+            return;
+          } else {
+            this.hud.flashLapBanner(`${victim.name} KO!`);
+          }
+        }
+        if (this.racers.filter((r) => !r.eliminated).length <= 1) {
+          this.player.finishTime = this.raceElapsed;
+          this.finishRace();
+          return;
+        }
+      } else if (this.gameMode !== 'timetrial' && this.raceType === 'crown' && this.crown) {
+        this.crown.update(dt, nowSec, this.racers);
+        if (!this.crown.holderId) {
+          for (const r of this.racers) {
+            if (r.isRemote || r.eliminated) continue;
+            if (r.position.distanceTo(this.crown.spawnPos) < 5.5) {
+              this.crown.holderId = r.id;
+              this.crown.stealCooldown = 1.2;
+              if (r.isPlayer) {
+                this.sound.playLapChime();
+                this.hud.flashLapBanner('GOT CROWN!');
+              }
+              if (this.isMultiplayer) {
+                this.net.sendModeEvent({ kind: 'crown_holder', holderId: r.id });
+              }
+              break;
+            }
+          }
+        }
+        if (this.crown.holderId === this.player.id) {
+          this.player.score += dt * 15;
+        } else {
+          for (const r of this.racers) {
+            if (!r.isRemote && r.id === this.crown.holderId) r.score += dt * 15;
+          }
+        }
+        const remaining = Math.max(0, Math.ceil(this.modeDuration - this.raceElapsed));
+        modeInfo = { text: `CROWN: ${Math.round(this.player.score)}/300 • ${remaining}s` };
+        if (this.player.score >= 300 || this.racers.some((r) => r.score >= 300) || this.raceElapsed >= this.modeDuration) {
+          this.player.finishTime = this.raceElapsed;
+          this.finishRace();
+          return;
+        }
+      } else if (this.gameMode !== 'timetrial' && this.raceType === 'drift') {
+        if (this.player.isDrifting) {
+          this.player.score += Math.abs(this.player.speed) * dt * 2.5;
+        }
+        for (const r of this.racers) {
+          if (!r.isPlayer && !r.isRemote && r.isDrifting) {
+            r.score += Math.abs(r.speed) * dt * 2.5;
+          }
+        }
+        const remaining = Math.max(0, Math.ceil(this.modeDuration - this.raceElapsed));
+        modeInfo = { text: `DRIFT: ${Math.round(this.player.score)} PTS • ${remaining}s` };
+        if (this.raceElapsed >= this.modeDuration) {
+          this.player.finishTime = this.raceElapsed;
+          this.finishRace();
+          return;
+        }
       }
 
       this.extras.update(
@@ -1137,7 +1315,7 @@ class RacingGame {
 
       const standings = this.getSortedStandings();
       const rank = standings.indexOf(this.player) + 1;
-      this.hud.update(this.player, this.racers, rank, TOTAL_LAPS, this.raceElapsed);
+      this.hud.update(this.player, this.racers, rank, TOTAL_LAPS, this.raceElapsed, modeInfo);
       this.updateCamera(dt);
     }
 

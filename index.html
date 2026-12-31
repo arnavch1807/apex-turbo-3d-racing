@@ -36,6 +36,7 @@
             <span class="label">BEST</span>
             <span id="hud-best" class="mono">--:--.--</span>
           </div>
+          <div id="hud-mode-pill" class="mode-hud-pill hidden">KO: 25s</div>
         </div>
       </div>
 
@@ -114,6 +115,28 @@
         </div>
 
         <div id="solo-controls">
+          <div class="car-select-section">
+            <span class="section-label">GAME MODE</span>
+            <div class="mode-grid" id="solo-mode-selector">
+              <button class="track-btn active" data-gamemode="race">
+                <strong>Grand Prix</strong>
+                <span>3-Lap Race</span>
+              </button>
+              <button class="track-btn" data-gamemode="elimination">
+                <strong>Knockout</strong>
+                <span>Last KO / 25s</span>
+              </button>
+              <button class="track-btn" data-gamemode="crown">
+                <strong>Crown Tag</strong>
+                <span>Hold Crown</span>
+              </button>
+              <button class="track-btn" data-gamemode="drift">
+                <strong>Drift Battle</strong>
+                <span>90s Score</span>
+              </button>
+            </div>
+          </div>
+
           <div class="car-select-section">
             <span class="section-label">SELECT TRACK &amp; WEATHER</span>
             <div class="track-grid" id="track-selector">
@@ -220,6 +243,28 @@
           <div class="room-code-row">
             <span id="lobby-code" class="room-code">----</span>
             <button id="copy-code-btn" class="copy-btn">COPY</button>
+          </div>
+        </div>
+
+        <div class="car-select-section">
+          <span class="section-label">GAME MODE <span id="lobby-mode-note">(Host selects)</span></span>
+          <div class="mode-grid" id="lobby-mode-selector">
+            <button class="track-btn active" data-gamemode="race">
+              <strong>Grand Prix</strong>
+              <span>3-Lap Race</span>
+            </button>
+            <button class="track-btn" data-gamemode="elimination">
+              <strong>Knockout</strong>
+              <span>Last KO / 25s</span>
+            </button>
+            <button class="track-btn" data-gamemode="crown">
+              <strong>Crown Tag</strong>
+              <span>Hold Crown</span>
+            </button>
+            <button class="track-btn" data-gamemode="drift">
+              <strong>Drift Battle</strong>
+              <span>90s Score</span>
+            </button>
           </div>
         </div>
 

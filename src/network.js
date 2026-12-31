@@ -93,6 +93,8 @@ export class NetworkClient {
           this.handlers.onChat?.(msg);
         } else if (msg.type === 'powerup_event') {
           this.handlers.onPowerupEvent?.(msg.id, msg.event);
+        } else if (msg.type === 'mode_event') {
+          this.handlers.onModeEvent?.(msg.id, msg.event);
         } else if (msg.type === 'error') {
           this.handlers.onError?.(msg.message);
         }
@@ -132,6 +134,10 @@ export class NetworkClient {
 
   sendPowerupEvent(event) {
     this.send('powerup_event', { event });
+  }
+
+  sendModeEvent(event) {
+    this.send('mode_event', { event });
   }
 
   startRace() {
@@ -190,6 +196,9 @@ export class RemoteRacer {
     this.totalProgress = 0;
     this.finished = false;
     this.finishTime = 0;
+    this.score = 0;
+    this.eliminated = false;
+    this.hasCrown = false;
 
     this.mesh.position.copy(this.position);
     this.mesh.rotation.y = this.heading;
@@ -208,6 +217,10 @@ export class RemoteRacer {
     this.totalProgress = st.totalProgress || 0;
     this.finished = Boolean(st.finished);
     this.finishTime = st.finishTime || 0;
+    this.score = st.score || 0;
+    this.eliminated = Boolean(st.eliminated);
+    this.hasCrown = Boolean(st.hasCrown);
+    this.mesh.visible = !this.eliminated;
   }
 
   update(dt) {
