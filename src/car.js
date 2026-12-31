@@ -335,21 +335,141 @@ export function createCarMesh(colorHex = '#dc2626', accentHex = '#f8fafc', helme
 }
 
 /**
+ * Builds a 3D MotoGP Superbike mesh with rider, fairing, windscreen, and twin tires.
+ */
+export function createBikeMesh(colorHex = '#dc2626', accentHex = '#f8fafc', helmetHex = '#facc15') {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, metalness: 0.6, roughness: 0.22 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: accentHex, metalness: 0.45, roughness: 0.28 });
+  const carbonMat = new THREE.MeshStandardMaterial({ color: 0x111827, metalness: 0.4, roughness: 0.5 });
+  const helmetMat = new THREE.MeshStandardMaterial({ color: helmetHex, metalness: 0.5, roughness: 0.2 });
+  const visorMat = new THREE.MeshStandardMaterial({ color: 0x090d16, metalness: 0.9, roughness: 0.08 });
+  const brakeLightMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, emissive: 0xef4444, emissiveIntensity: 0.7 });
+  const underglowMat = new THREE.MeshBasicMaterial({ color: accentHex, transparent: true, opacity: 0.35 });
+
+  // Main bike frame & fairing
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.44, 1.85), bodyMat);
+  frame.position.set(0, 0.58, 0.0);
+  frame.castShadow = true;
+  bodyGroup.add(frame);
+
+  // Front nose fairing & windscreen
+  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.36, 0.75), accentMat);
+  nose.position.set(0, 0.76, 0.85);
+  nose.rotation.x = 0.25;
+  const screen = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 0.32), visorMat);
+  screen.position.set(0, 1.0, 0.8);
+  screen.rotation.x = -0.55;
+  bodyGroup.add(nose, screen);
+
+  // Fuel tank & tail
+  const tank = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.24, 0.65), bodyMat);
+  tank.position.set(0, 0.88, 0.22);
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.7), accentMat);
+  tail.position.set(0, 0.86, -0.78);
+  tail.rotation.x = -0.18;
+  bodyGroup.add(tank, tail);
+
+  // Handlebars
+  const bars = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.06, 0.08), carbonMat);
+  bars.position.set(0, 0.96, 0.62);
+  bodyGroup.add(bars);
+
+  // Rider torso + helmet (tucked racing posture)
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.52, 0.62), bodyMat);
+  torso.position.set(0, 1.14, -0.08);
+  torso.rotation.x = 0.65;
+  torso.castShadow = true;
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 12), helmetMat);
+  helmet.position.set(0, 1.4, 0.25);
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.1, 0.2), visorMat);
+  visor.position.set(0, 1.41, 0.37);
+  bodyGroup.add(torso, helmet, visor);
+
+  // Taillight & exhaust flame
+  const tailLight = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.1, 0.08), brakeLightMat);
+  tailLight.position.set(0, 0.82, -1.12);
+  const flameMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  const flameGeo = new THREE.ConeGeometry(0.14, 0.95, 8);
+  flameGeo.rotateX(-Math.PI / 2);
+  const flameC = new THREE.Mesh(flameGeo, flameMat);
+  flameC.position.set(0, 0.5, -1.45);
+  flameC.visible = false;
+  bodyGroup.add(tailLight, flameC);
+
+  // Underglow & shield
+  const underglow = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 2.5), underglowMat);
+  underglow.rotation.x = -Math.PI / 2;
+  underglow.position.set(0, 0.06, 0);
+  root.add(underglow);
+
+  const shieldMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.28, wireframe: true });
+  const shieldMesh = new THREE.Mesh(new THREE.SphereGeometry(2.0, 14, 10), shieldMat);
+  shieldMesh.position.y = 0.85;
+  shieldMesh.visible = false;
+  root.add(shieldMesh);
+
+  // Two wide motorcycle tires
+  const tireGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.24, 18);
+  tireGeo.rotateZ(Math.PI / 2);
+  const rimGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.26, 12);
+  rimGeo.rotateZ(Math.PI / 2);
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.88 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0xe4e4e7, metalness: 0.85, roughness: 0.2 });
+
+  const wheels = [];
+  const frontWheelPivots = [];
+  for (const [wz, isFront] of [[1.05, true], [-0.95, false]]) {
+    const pivot = new THREE.Group();
+    pivot.position.set(0, 0.4, wz);
+    const wheelGroup = new THREE.Group();
+    const tire = new THREE.Mesh(tireGeo, tireMat);
+    tire.castShadow = true;
+    const rim = new THREE.Mesh(rimGeo, rimMat);
+    wheelGroup.add(tire, rim);
+    pivot.add(wheelGroup);
+    bodyGroup.add(pivot);
+    wheels.push(wheelGroup);
+    if (isFront) frontWheelPivots.push(pivot);
+  }
+
+  return {
+    mesh: root,
+    bodyGroup,
+    bodyMat,
+    accentMat,
+    helmetMat,
+    brakeLightMat,
+    underglowMat,
+    shieldMesh,
+    flames: [flameC],
+    wheels,
+    frontWheelPivots,
+  };
+}
+
+/**
  * Arcade-sim car physics with Drift Mini-Turbo, Slipstream, and Suspension Roll.
  */
 export class Racer {
-  constructor({ id, name, color, accent = '#f8fafc', helmet = '#facc15', carClass = 'speedster', isPlayer = false, trackData, startIndex = 0, lateralOffset = 0, aiSkill = 1.0 }) {
+  constructor({ id, name, color, accent = '#f8fafc', helmet = '#facc15', carClass = 'speedster', vehicleType = 'f1', isPlayer = false, trackData, startIndex = 0, lateralOffset = 0, aiSkill = 1.0 }) {
     this.id = id;
     this.name = name;
     this.color = color;
     this.accent = accent;
     this.helmet = helmet;
+    this.vehicleType = vehicleType;
     this.carClass = CAR_CLASSES[carClass] || CAR_CLASSES.speedster;
     this.isPlayer = isPlayer;
     this.trackData = trackData;
     this.aiSkill = aiSkill;
 
-    this.visual = createCarMesh(color, accent, helmet);
+    this.visual = vehicleType === 'bike'
+      ? createBikeMesh(color, accent, helmet)
+      : createCarMesh(color, accent, helmet);
     this.mesh = this.visual.mesh;
 
     // Physics state
@@ -617,7 +737,8 @@ export class Racer {
     this.totalProgress = (this.lap - 1) + this.trackIndex / sampleCount;
 
     this.syncMesh();
-    const targetRoll = -input.steer * Math.min(1, Math.abs(this.speed) / 40) * 0.075;
+    const maxRoll = this.vehicleType === 'bike' ? 0.48 : 0.075;
+    const targetRoll = -input.steer * Math.min(1, Math.abs(this.speed) / 36) * maxRoll;
     const targetPitch = this.isBraking ? 0.04 : (this.isBoosting ? -0.045 : 0);
     this.visual.bodyGroup.rotation.z += (targetRoll - this.visual.bodyGroup.rotation.z) * Math.min(1, dt * 10);
     this.visual.bodyGroup.rotation.x += (targetPitch - this.visual.bodyGroup.rotation.x) * Math.min(1, dt * 10);

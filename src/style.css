@@ -522,6 +522,14 @@ html, body {
   border-color: rgba(254, 240, 138, 0.75);
 }
 
+.touch-btn.fire {
+  width: clamp(58px, 15.5vw, 76px);
+  height: clamp(58px, 15.5vw, 76px);
+  font-size: 12px;
+  background: rgba(239, 68, 68, 0.38);
+  border-color: rgba(248, 113, 113, 0.8);
+}
+
 .mobile-pause-btn {
   pointer-events: auto;
   width: 36px;

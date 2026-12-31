@@ -6,6 +6,7 @@ import { HUDController, formatTime } from './hud.js';
 import { ParticleSystem, SkidMarkSystem } from './particles.js';
 import { NetworkClient, RemoteRacer } from './network.js';
 import { RaceExtrasManager, GhostCar, CrownObject, POWERUP_LABELS } from './extras.js';
+import { buildArenaScene, createArenaAvatar, resolveArenaMovement, pointHitsObstacle, ARENA_HALF } from './arena.js';
 
 const TOTAL_LAPS = 3;
 
@@ -20,6 +21,7 @@ class RacingGame {
     this.container = document.getElementById('game-container');
     this.state = 'menu'; // menu | lobby | countdown | racing | paused | finished
     this.gameMode = 'solo'; // solo | timetrial | multi
+    this.gameType = 'f1'; // f1 | bike | shooter | hideseek
     this.raceType = 'race'; // race | elimination | crown | drift
     this.selectedDriver = F1_DRIVERS[0];
     this.playerColor = this.selectedDriver.color;
@@ -55,6 +57,11 @@ class RacingGame {
     this.modeDuration = 90;
 
     this.trackGroup = null;
+    this.arenaGroup = null;
+    this.arenaObstacles = [];
+    this.arenaActors = [];
+    this.projectiles = [];
+    this.fireCooldown = 0;
     this.crowdMembers = [];
     this.startLights = [];
     this.racers = [];
@@ -131,11 +138,15 @@ class RacingGame {
         if (room.gameMode) {
           this.raceType = room.gameMode;
         }
+        if (room.gameType) {
+          this.gameType = room.gameType;
+        }
         this.renderLobby(room);
       },
       onRaceStart: (room) => {
         this.room = room;
         this.raceType = room.gameMode || 'race';
+        this.gameType = room.gameType || 'f1';
         this.sound.init();
         document.getElementById('lobby-screen').classList.add('hidden');
         document.getElementById('finish-screen').classList.add('hidden');
@@ -158,8 +169,20 @@ class RacingGame {
         this.renderLobby(room);
       },
       onPlayerState: (id, st) => {
-        const remote = this.remoteRacers.get(id);
-        if (remote) remote.applyNetworkState(st);
+        if (this.gameType === 'shooter' || this.gameType === 'hideseek') {
+          const actor = this.arenaActors.find((a) => a.id === id);
+          if (actor) {
+            actor.targetPos.set(st.x, 0, st.z);
+            actor.targetHeading = st.heading;
+            actor.hp = st.hp ?? actor.hp;
+            actor.kills = st.kills ?? actor.kills;
+            actor.caught = Boolean(st.caught);
+            actor.mesh.visible = !actor.caught && actor.hp > 0;
+          }
+        } else {
+          const remote = this.remoteRacers.get(id);
+          if (remote) remote.applyNetworkState(st);
+        }
       },
       onChat: ({ name, text }) => {
         const log = document.getElementById('lobby-chat-log');
@@ -205,6 +228,35 @@ class RacingGame {
           }
         }
       },
+      onArenaEvent: (id, ev) => {
+        if (ev.kind === 'shoot') {
+          this.spawnProjectile(ev.x, ev.z, ev.heading, id, ev.color || '#38bdf8');
+        } else if (ev.kind === 'hit' && ev.targetId === this.player?.id) {
+          const me = this.arenaActors.find((a) => a.isPlayer);
+          if (me && me.respawnTimer <= 0) {
+            me.hp -= ev.dmg || 25;
+            this.camShake = 0.35;
+            this.sound.playCollision();
+            if (me.hp <= 0) {
+              me.hp = 0;
+              me.respawnTimer = 2.0;
+              this.hud.flashLapBanner('ELIMINATED!');
+              this.net.sendArenaEvent({ kind: 'kill_credit', killerId: id });
+            }
+          }
+        } else if (ev.kind === 'kill_credit' && ev.killerId === this.player?.id) {
+          const me = this.arenaActors.find((a) => a.isPlayer);
+          if (me) me.kills += 1;
+        } else if (ev.kind === 'caught') {
+          const target = this.arenaActors.find((a) => a.id === ev.targetId);
+          if (target && !target.caught) {
+            target.caught = true;
+            target.mesh.visible = false;
+            this.particles.emitFireworks(target.position);
+            if (target.isPlayer) this.hud.flashLapBanner('CAUGHT!');
+          }
+        }
+      },
       onError: (message) => {
         const errEl = document.getElementById('mp-error');
         errEl.textContent = message;
@@ -225,6 +277,15 @@ class RacingGame {
     document.getElementById('lobby-code').textContent = room.code;
     document.getElementById('lobby-track-note').textContent = isHost ? '(You select)' : '(Host selects)';
     document.getElementById('lobby-mode-note').textContent = isHost ? '(You select)' : '(Host selects)';
+    document.getElementById('lobby-gametype-note').textContent = isHost ? '(You select)' : '(Host selects)';
+
+    const gType = room.gameType || 'f1';
+    document.querySelectorAll('#lobby-game-selector .track-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.gametype === gType);
+      btn.disabled = !isHost;
+      btn.style.opacity = isHost ? '1' : '0.7';
+    });
+    document.getElementById('lobby-racing-only').classList.toggle('hidden', gType === 'shooter' || gType === 'hideseek');
 
     document.querySelectorAll('#lobby-mode-selector .track-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.gamemode === (room.gameMode || 'race'));
@@ -325,6 +386,7 @@ class RacingGame {
     this.remoteRacers.clear();
 
     const aiDrivers = F1_DRIVERS.filter((d) => d.id !== this.selectedDriver.id);
+    const vType = this.gameType === 'bike' ? 'bike' : 'f1';
 
     if (this.isMultiplayer && this.room) {
       const myInfo = this.room.players.find((p) => p.id === this.net.playerId) || {
@@ -345,6 +407,7 @@ class RacingGame {
         accent: myInfo.accent,
         helmet: myInfo.helmet,
         carClass: myInfo.carClass || this.playerClass,
+        vehicleType: vType,
         isPlayer: true,
         trackData: this.trackData,
         startIndex: mySlot.idx,
@@ -363,6 +426,7 @@ class RacingGame {
           color: p.color,
           accent: p.accent,
           helmet: p.helmet,
+          vehicleType: vType,
           trackData: this.trackData,
           startIndex: slot.idx,
           lateralOffset: slot.lat,
@@ -384,6 +448,7 @@ class RacingGame {
             accent: drv.accent,
             helmet: drv.helmet,
             carClass: drv.carClass,
+            vehicleType: vType,
             isPlayer: false,
             trackData: this.trackData,
             startIndex: slot.idx,
@@ -403,6 +468,7 @@ class RacingGame {
         accent: this.selectedDriver.accent,
         helmet: this.selectedDriver.helmet,
         carClass: this.selectedDriver.carClass,
+        vehicleType: vType,
         isPlayer: true,
         trackData: this.trackData,
         startIndex: slot.idx,
@@ -420,6 +486,7 @@ class RacingGame {
         accent: this.selectedDriver.accent,
         helmet: this.selectedDriver.helmet,
         carClass: this.selectedDriver.carClass,
+        vehicleType: vType,
         isPlayer: true,
         trackData: this.trackData,
         startIndex: playerSlot.idx,
@@ -439,6 +506,7 @@ class RacingGame {
           accent: drv.accent,
           helmet: drv.helmet,
           carClass: drv.carClass,
+          vehicleType: vType,
           isPlayer: false,
           trackData: this.trackData,
           startIndex: slot.idx,
@@ -491,6 +559,27 @@ class RacingGame {
     tabSolo.addEventListener('click', () => setModeTab('solo'));
     tabTT.addEventListener('click', () => setModeTab('timetrial'));
     tabMulti.addEventListener('click', () => setModeTab('multi'));
+
+    // Game Type selector (F1, Bike, Shooter, Hide & Seek)
+    document.querySelectorAll('#game-type-selector .track-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#game-type-selector .track-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.gameType = btn.dataset.gametype;
+        const isArena = this.gameType === 'shooter' || this.gameType === 'hideseek';
+        document.getElementById('racing-only-options').classList.toggle('hidden', isArena);
+        this.setupRacers();
+      });
+    });
+
+    // Lobby Game Type selector (host only)
+    document.querySelectorAll('#lobby-game-selector .track-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (this.room && this.room.hostId === this.net.playerId) {
+          this.net.updateRoomOptions({ gameType: btn.dataset.gametype });
+        }
+      });
+    });
 
     // Solo game mode selector
     document.querySelectorAll('#solo-mode-selector .track-btn').forEach((btn) => {
@@ -600,7 +689,8 @@ class RacingGame {
           this.weather,
           true,
           this.selectedDriver.accent,
-          this.selectedDriver.helmet
+          this.selectedDriver.helmet,
+          this.gameType
         );
       } catch {
         await showConnectError();
@@ -683,6 +773,8 @@ class RacingGame {
         this.isMultiplayer = false;
         this.room = null;
       }
+      this.clearArena();
+      if (this.trackGroup) this.trackGroup.visible = true;
       this.state = 'menu';
       this.hud.showHUD(false);
       this.hud.showCountdown(null);
@@ -761,6 +853,13 @@ class RacingGame {
       e.preventDefault();
       if (this.state === 'racing') this.activatePlayerPowerup();
     });
+
+    document.getElementById('t-fire')?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.touch.fire = true;
+    });
+    document.getElementById('t-fire')?.addEventListener('pointerup', () => { this.touch.fire = false; });
+    document.getElementById('t-fire')?.addEventListener('pointerleave', () => { this.touch.fire = false; });
   }
 
   activatePlayerPowerup() {
@@ -814,7 +913,153 @@ class RacingGame {
     }
   }
 
+  clearArena() {
+    if (this.arenaGroup) {
+      this.scene.remove(this.arenaGroup);
+      this.arenaGroup = null;
+    }
+    for (const a of this.arenaActors) this.scene.remove(a.mesh);
+    for (const p of this.projectiles) this.scene.remove(p.mesh);
+    this.arenaActors = [];
+    this.projectiles = [];
+    this.arenaObstacles = [];
+  }
+
+  setupArenaMode() {
+    this.clearArena();
+    if (this.trackGroup) this.trackGroup.visible = false;
+    for (const r of this.racers) r.mesh.visible = false;
+
+    const isHideSeek = this.gameType === 'hideseek';
+    const built = buildArenaScene(this.scene, isHideSeek);
+    this.arenaGroup = built.group;
+    this.arenaObstacles = built.obstacles;
+
+    const spawns = [
+      [-48, -48], [48, 48], [-48, 48], [48, -48], [0, -52], [0, 52],
+    ];
+
+    const addActor = ({ id, name, color, isPlayer, isRemote, isSeeker, slot }) => {
+      const [sx, sz] = spawns[slot % spawns.length];
+      const av = createArenaAvatar(color, name, isSeeker);
+      av.mesh.position.set(sx, 0, sz);
+      this.scene.add(av.mesh);
+      this.arenaActors.push({
+        id,
+        name,
+        color,
+        isPlayer,
+        isRemote,
+        isSeeker,
+        mesh: av.mesh,
+        position: av.mesh.position,
+        targetPos: av.mesh.position.clone(),
+        heading: Math.atan2(-sx, -sz),
+        targetHeading: Math.atan2(-sx, -sz),
+        hp: 100,
+        kills: 0,
+        respawnTimer: 0,
+        caught: false,
+        aiTimer: 0,
+        aiTurn: 0,
+      });
+    };
+
+    if (this.isMultiplayer && this.room) {
+      this.room.players.forEach((p, idx) => {
+        const isMe = p.id === this.net.playerId;
+        addActor({
+          id: p.id,
+          name: p.name,
+          color: p.color,
+          isPlayer: isMe,
+          isRemote: !isMe,
+          isSeeker: isHideSeek && idx === 0,
+          slot: idx,
+        });
+      });
+      if (this.room.fillAi) {
+        const needed = Math.max(0, 4 - this.room.players.length);
+        for (let i = 0; i < needed; i++) {
+          const drv = F1_DRIVERS[(i + 1) % F1_DRIVERS.length];
+          addActor({
+            id: `arena-ai-${i}`,
+            name: `${drv.name} (AI)`,
+            color: drv.accent,
+            isPlayer: false,
+            isRemote: false,
+            isSeeker: false,
+            slot: this.room.players.length + i,
+          });
+        }
+      }
+    } else {
+      // Solo: in Hide & Seek, Bot 0 is the Seeker and Player is a Hider!
+      addActor({
+        id: 'player',
+        name: this.selectedDriver.name,
+        color: this.selectedDriver.accent,
+        isPlayer: true,
+        isRemote: false,
+        isSeeker: false,
+        slot: 1,
+      });
+      for (let i = 0; i < 3; i++) {
+        const drv = F1_DRIVERS[(i + 1) % F1_DRIVERS.length];
+        addActor({
+          id: `arena-ai-${i}`,
+          name: i === 0 && isHideSeek ? 'SEEKER BOT' : drv.name,
+          color: i === 0 && isHideSeek ? '#ef4444' : drv.accent,
+          isPlayer: false,
+          isRemote: false,
+          isSeeker: isHideSeek && i === 0,
+          slot: i === 0 ? 0 : i + 1,
+        });
+      }
+    }
+
+    this.player = this.arenaActors.find((a) => a.isPlayer) || this.arenaActors[0];
+    this.fireCooldown = 0;
+  }
+
+  spawnProjectile(x, z, heading, ownerId, colorHex = '#38bdf8') {
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.32, 8, 8),
+      new THREE.MeshBasicMaterial({ color: colorHex })
+    );
+    mesh.position.set(x + Math.sin(heading) * 1.4, 1.4, z + Math.cos(heading) * 1.4);
+    this.scene.add(mesh);
+    this.projectiles.push({
+      mesh,
+      vx: Math.sin(heading) * 56,
+      vz: Math.cos(heading) * 56,
+      ownerId,
+      life: 1.8,
+    });
+  }
+
   beginRace() {
+    this.clearArena();
+    const isArena = this.gameType === 'shooter' || this.gameType === 'hideseek';
+    if (this.trackGroup) this.trackGroup.visible = !isArena;
+
+    if (isArena) {
+      this.setupArenaMode();
+      this.raceElapsed = 0;
+      this.countdownTimer = 2.2;
+      this.lastCountdownDigit = null;
+      this.modeDuration = 90;
+      this.state = 'countdown';
+      this.hud.showHUD(true);
+      document.getElementById('touch-controls').classList.toggle('hidden', !this.touchEnabled);
+      document.getElementById('t-fire')?.classList.toggle('hidden', this.gameType !== 'shooter');
+      document.getElementById('t-nitro')?.classList.toggle('hidden', isArena);
+      document.getElementById('mobile-pause-btn').classList.toggle('hidden', !this.touchEnabled || this.isMultiplayer);
+      return;
+    }
+
+    document.getElementById('t-fire')?.classList.add('hidden');
+    document.getElementById('t-nitro')?.classList.remove('hidden');
     this.setupRacers();
     this.ghostCar.resetRecording();
     this.raceElapsed = 0;
@@ -1085,6 +1330,259 @@ class RacingGame {
     this.camera.updateProjectionMatrix();
   }
 
+  updateArenaLoop(dt) {
+    const me = this.player;
+    const isHideSeek = this.gameType === 'hideseek';
+    const hidePhase = isHideSeek && this.raceElapsed < 10;
+
+    if (this.fireCooldown > 0) this.fireCooldown -= dt;
+
+    // Local player movement
+    if (me.respawnTimer > 0) {
+      me.respawnTimer -= dt;
+      me.mesh.visible = false;
+      if (me.respawnTimer <= 0) {
+        me.hp = 100;
+        me.position.set((Math.random() - 0.5) * 80, 0, (Math.random() - 0.5) * 80);
+        resolveArenaMovement(me.position, 1.1, this.arenaObstacles);
+        me.mesh.visible = true;
+      }
+    } else if (!me.caught && !(isHideSeek && me.isSeeker && hidePhase)) {
+      const inp = this.getPlayerInput();
+      me.heading += inp.steer * 3.0 * dt;
+      const moveSpeed = isHideSeek ? (me.isSeeker ? 18.5 : 15.5) : 17.5;
+      me.position.x += Math.sin(me.heading) * inp.throttle * moveSpeed * dt;
+      me.position.z += Math.cos(me.heading) * inp.throttle * moveSpeed * dt;
+      resolveArenaMovement(me.position, 1.05, this.arenaObstacles);
+      me.mesh.rotation.y = me.heading;
+
+      // Shoot in Shooter mode
+      const wantsFire = this.keys.has('Space') || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touch.fire;
+      if (!isHideSeek && wantsFire && this.fireCooldown <= 0) {
+        this.fireCooldown = 0.28;
+        this.spawnProjectile(me.position.x, me.position.z, me.heading, me.id, me.color);
+        this.sound.playGearShift();
+        if (this.isMultiplayer) {
+          this.net.sendArenaEvent({ kind: 'shoot', x: me.position.x, z: me.position.z, heading: me.heading, color: me.color });
+        }
+      }
+    }
+
+    // Update remote & AI actors
+    for (const actor of this.arenaActors) {
+      if (actor.isPlayer) continue;
+      if (actor.isRemote) {
+        actor.position.lerp(actor.targetPos, 1 - Math.exp(-14 * dt));
+        let d = actor.targetHeading - actor.heading;
+        while (d > Math.PI) d -= Math.PI * 2;
+        while (d < -Math.PI) d += Math.PI * 2;
+        actor.heading += d * (1 - Math.exp(-14 * dt));
+        actor.mesh.rotation.y = actor.heading;
+        continue;
+      }
+
+      // AI Bot
+      if (actor.caught) continue;
+      if (actor.respawnTimer > 0) {
+        actor.respawnTimer -= dt;
+        actor.mesh.visible = false;
+        if (actor.respawnTimer <= 0) {
+          actor.hp = 100;
+          actor.position.set((Math.random() - 0.5) * 80, 0, (Math.random() - 0.5) * 80);
+          resolveArenaMovement(actor.position, 1.1, this.arenaObstacles);
+          actor.mesh.visible = true;
+        }
+        continue;
+      }
+
+      if (isHideSeek && actor.isSeeker && hidePhase) continue;
+
+      actor.aiTimer -= dt;
+      if (actor.aiTimer <= 0) {
+        actor.aiTimer = 1.0 + Math.random() * 1.5;
+        actor.aiTurn = (Math.random() - 0.5) * 2.2;
+      }
+
+      // Target nearest opponent in Shooter or Hider in Hide&Seek
+      let target = null;
+      let bestDist = Infinity;
+      for (const other of this.arenaActors) {
+        if (other === actor || other.caught || other.hp <= 0) continue;
+        if (isHideSeek && actor.isSeeker && other.isSeeker) continue;
+        if (isHideSeek && !actor.isSeeker && !other.isSeeker) continue;
+        const d = actor.position.distanceTo(other.position);
+        if (d < bestDist) {
+          bestDist = d;
+          target = other;
+        }
+      }
+
+      if (target) {
+        const dx = target.position.x - actor.position.x;
+        const dz = target.position.z - actor.position.z;
+        const desired = isHideSeek && !actor.isSeeker ? Math.atan2(-dx, -dz) : Math.atan2(dx, dz);
+        let diff = desired - actor.heading;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        actor.heading += Math.max(-2.6 * dt, Math.min(2.6 * dt, diff));
+
+        if (!isHideSeek && Math.abs(diff) < 0.25 && bestDist < 42 && actor.aiTimer < 0.2) {
+          actor.aiTimer = 0.75;
+          this.spawnProjectile(actor.position.x, actor.position.z, actor.heading, actor.id, actor.color);
+        }
+      } else {
+        actor.heading += actor.aiTurn * dt;
+      }
+
+      const spd = isHideSeek ? (actor.isSeeker ? 16.5 : 13.5) : 12.5;
+      actor.position.x += Math.sin(actor.heading) * spd * dt;
+      actor.position.z += Math.cos(actor.heading) * spd * dt;
+      resolveArenaMovement(actor.position, 1.05, this.arenaObstacles);
+      actor.mesh.rotation.y = actor.heading;
+    }
+
+    // Update projectiles in Shooter mode
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      p.life -= dt;
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.z += p.vz * dt;
+
+      if (p.life <= 0 || pointHitsObstacle(p.mesh.position.x, p.mesh.position.z, this.arenaObstacles)) {
+        this.scene.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+
+      let hit = false;
+      for (const actor of this.arenaActors) {
+        if (actor.id === p.ownerId || actor.hp <= 0 || actor.respawnTimer > 0) continue;
+        const dx = actor.position.x - p.mesh.position.x;
+        const dz = actor.position.z - p.mesh.position.z;
+        if (dx * dx + dz * dz < 1.8) {
+          hit = true;
+          this.particles.emit(p.mesh.position, new THREE.Vector3(0, 4, 0), 0x38bdf8, 0.25, 1.2);
+          if (!actor.isRemote) {
+            actor.hp -= 25;
+            if (actor.isPlayer) {
+              this.camShake = 0.35;
+              this.sound.playCollision();
+            }
+            if (actor.hp <= 0) {
+              actor.hp = 0;
+              actor.respawnTimer = 2.0;
+              const killer = this.arenaActors.find((a) => a.id === p.ownerId);
+              if (killer && !killer.isRemote) killer.kills += 1;
+            }
+          } else if (p.ownerId === me.id && this.isMultiplayer) {
+            this.net.sendArenaEvent({ kind: 'hit', targetId: actor.id, dmg: 25 });
+          }
+          break;
+        }
+      }
+      if (hit) {
+        this.scene.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+      }
+    }
+
+    // Hide & Seek tag check
+    let modeInfo = null;
+    const remaining = Math.max(0, Math.ceil(this.modeDuration - this.raceElapsed));
+    if (isHideSeek) {
+      const seeker = this.arenaActors.find((a) => a.isSeeker);
+      if (seeker && !hidePhase && (!seeker.isRemote || !this.isMultiplayer)) {
+        for (const hider of this.arenaActors) {
+          if (hider.isSeeker || hider.caught) continue;
+          if (seeker.position.distanceTo(hider.position) < 3.2) {
+            hider.caught = true;
+            hider.mesh.visible = false;
+            this.particles.emitFireworks(hider.position);
+            this.sound.playLapChime();
+            if (this.isMultiplayer) {
+              this.net.sendArenaEvent({ kind: 'caught', targetId: hider.id });
+            }
+            if (hider.isPlayer) this.hud.flashLapBanner('CAUGHT!');
+            else this.hud.flashLapBanner(`CAUGHT ${hider.name}!`);
+          }
+        }
+      }
+      const hidersLeft = this.arenaActors.filter((a) => !a.isSeeker && !a.caught).length;
+      const roleLabel = me.isSeeker ? (hidePhase ? `WAIT ${Math.ceil(10 - this.raceElapsed)}s` : 'SEEKER') : (hidePhase ? `HIDE! ${Math.ceil(10 - this.raceElapsed)}s` : 'HIDER');
+      modeInfo = { text: `${roleLabel} • ${hidersLeft} LEFT • ${remaining}s` };
+
+      if (hidersLeft === 0) {
+        this.finishArenaMatch(me.isSeeker ? 'SEEKER WINS!' : 'SEEKER CAUGHT ALL!');
+        return;
+      }
+      if (this.raceElapsed >= this.modeDuration) {
+        this.finishArenaMatch(!me.isSeeker ? 'HIDERS WIN!' : 'TIME UP — HIDERS WIN!');
+        return;
+      }
+    } else {
+      modeInfo = { text: `HP: ${me.hp} • KILLS: ${me.kills} • ${remaining}s` };
+      const topKiller = [...this.arenaActors].sort((a, b) => b.kills - a.kills)[0];
+      if (topKiller.kills >= 10 || this.raceElapsed >= this.modeDuration) {
+        this.finishArenaMatch(`${topKiller.name} WINS!`);
+        return;
+      }
+    }
+
+    if (this.isMultiplayer) {
+      this.netSyncAccum += dt;
+      if (this.netSyncAccum >= 0.04) {
+        this.netSyncAccum = 0;
+        this.net.sendState({
+          x: me.position.x,
+          z: me.position.z,
+          heading: me.heading,
+          hp: me.hp,
+          kills: me.kills,
+          caught: me.caught,
+          isSeeker: me.isSeeker,
+        });
+      }
+    }
+
+    this.hud.update(
+      { ...me, speed: 0, nitro: me.hp, bestLapTime: Infinity, lap: 1, isBoosting: false, isDrifting: false, driftCharge: 0, isSlipstreaming: false },
+      this.arenaActors,
+      1,
+      1,
+      this.raceElapsed,
+      modeInfo
+    );
+    this.updateCamera(dt);
+  }
+
+  finishArenaMatch(titleText) {
+    this.state = 'finished';
+    this.sound.playFinishFanfare();
+    this.hud.showHUD(false);
+    document.getElementById('touch-controls').classList.add('hidden');
+    document.getElementById('t-fire')?.classList.add('hidden');
+
+    document.getElementById('finish-title').textContent = titleText;
+    document.getElementById('finish-total-time').textContent = formatTime(this.raceElapsed);
+    document.getElementById('finish-best-lap').textContent = this.gameType === 'shooter' ? `${this.player.kills} KILLS` : (this.player.caught ? 'CAUGHT' : 'SURVIVED');
+
+    const playAgainBtn = document.getElementById('play-again-btn');
+    playAgainBtn.textContent = this.isMultiplayer ? 'BACK TO LOBBY' : 'PLAY AGAIN';
+
+    const list = document.getElementById('standings-list');
+    list.innerHTML = '';
+    const sorted = [...this.arenaActors].sort((a, b) => b.kills - a.kills);
+    sorted.forEach((a, idx) => {
+      const row = document.createElement('div');
+      row.className = `standing-row${a.isPlayer ? ' player' : ''}`;
+      const stat = this.gameType === 'shooter' ? `${a.kills} KILLS` : (a.isSeeker ? 'SEEKER' : (a.caught ? 'CAUGHT' : 'HIDDEN'));
+      row.innerHTML = `<span>#${idx + 1} &nbsp; ${a.name}</span><span class="mono">${stat}</span>`;
+      list.appendChild(row);
+    });
+
+    document.getElementById('finish-screen').classList.remove('hidden');
+  }
+
   animate() {
     requestAnimationFrame(this.animate);
     const dt = Math.min(this.clock.getDelta(), 0.05);
@@ -1122,6 +1620,13 @@ class RacingGame {
       }
     } else if (this.state === 'racing') {
       this.raceElapsed += dt;
+
+      if (this.gameType === 'shooter' || this.gameType === 'hideseek') {
+        this.updateArenaLoop(dt);
+        this.renderer.render(this.scene, this.camera);
+        return;
+      }
+
       const isRain = this.weather === 'rain';
 
       const playerInput = this.getPlayerInput();

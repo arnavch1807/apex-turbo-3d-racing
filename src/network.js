@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createCarMesh } from './car.js';
+import { createCarMesh, createBikeMesh } from './car.js';
 
 /**
  * WebSocket client for room creation, joining, lobby sync, and race state relay.
@@ -95,6 +95,8 @@ export class NetworkClient {
           this.handlers.onPowerupEvent?.(msg.id, msg.event);
         } else if (msg.type === 'mode_event') {
           this.handlers.onModeEvent?.(msg.id, msg.event);
+        } else if (msg.type === 'arena_event') {
+          this.handlers.onArenaEvent?.(msg.id, msg.event);
         } else if (msg.type === 'error') {
           this.handlers.onError?.(msg.message);
         }
@@ -108,8 +110,8 @@ export class NetworkClient {
     }
   }
 
-  createRoom(name, color, trackId, carClass, weather, fillAi, accent, helmet) {
-    this.send('create_room', { name, color, trackId, carClass, weather, fillAi, accent, helmet });
+  createRoom(name, color, trackId, carClass, weather, fillAi, accent, helmet, gameType = 'f1') {
+    this.send('create_room', { name, color, trackId, carClass, weather, fillAi, accent, helmet, gameType });
   }
 
   joinRoom(code, name, color, carClass, accent, helmet) {
@@ -140,6 +142,10 @@ export class NetworkClient {
     this.send('mode_event', { event });
   }
 
+  sendArenaEvent(event) {
+    this.send('arena_event', { event });
+  }
+
   startRace() {
     this.send('start_race');
   }
@@ -161,7 +167,7 @@ export class NetworkClient {
  * Smoothly interpolated 3D representation of a remote multiplayer car.
  */
 export class RemoteRacer {
-  constructor({ id, name, color, accent = '#f8fafc', helmet = '#facc15', trackData, startIndex, lateralOffset }) {
+  constructor({ id, name, color, accent = '#f8fafc', helmet = '#facc15', vehicleType = 'f1', trackData, startIndex, lateralOffset }) {
     this.id = id;
     this.name = name;
     this.color = color;
@@ -169,7 +175,9 @@ export class RemoteRacer {
     this.isRemote = true;
     this.trackData = trackData;
 
-    this.visual = createCarMesh(color, accent, helmet);
+    this.visual = vehicleType === 'bike'
+      ? createBikeMesh(color, accent, helmet)
+      : createCarMesh(color, accent, helmet);
     this.mesh = this.visual.mesh;
 
     // Floating name badge above car

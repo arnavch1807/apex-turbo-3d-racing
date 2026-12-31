@@ -71,6 +71,7 @@
         </div>
         <div class="touch-right">
           <button id="t-powerup" class="touch-btn small accent hidden">⚡</button>
+          <button id="t-fire" class="touch-btn fire hidden">FIRE</button>
           <button id="t-nitro" class="touch-btn nitro">NITRO</button>
           <button id="t-brake" class="touch-btn">▼</button>
           <button id="t-gas" class="touch-btn">▲</button>
@@ -116,7 +117,30 @@
 
         <div id="solo-controls">
           <div class="car-select-section">
-            <span class="section-label">GAME MODE</span>
+            <span class="section-label">SELECT GAME</span>
+            <div class="mode-grid" id="game-type-selector">
+              <button class="track-btn active" data-gametype="f1">
+                <strong>F1 Racing</strong>
+                <span>Formula 1</span>
+              </button>
+              <button class="track-btn" data-gametype="bike">
+                <strong>Bike Race</strong>
+                <span>MotoGP</span>
+              </button>
+              <button class="track-btn" data-gametype="shooter">
+                <strong>Shooter</strong>
+                <span>3D Arena</span>
+              </button>
+              <button class="track-btn" data-gametype="hideseek">
+                <strong>Hide &amp; Seek</strong>
+                <span>Tag Maze</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="racing-only-options">
+          <div class="car-select-section">
+            <span class="section-label">RACE MODE</span>
             <div class="mode-grid" id="solo-mode-selector">
               <button class="track-btn active" data-gamemode="race">
                 <strong>Grand Prix</strong>
@@ -157,6 +181,7 @@
               <button class="pill-btn active" data-weather="clear">☀ Clear</button>
               <button class="pill-btn" data-weather="rain">🌧 Rain (Wet Drift)</button>
             </div>
+          </div>
           </div>
         </div>
 
@@ -247,6 +272,29 @@
         </div>
 
         <div class="car-select-section">
+          <span class="section-label">SELECT GAME <span id="lobby-gametype-note">(Host selects)</span></span>
+          <div class="mode-grid" id="lobby-game-selector">
+            <button class="track-btn active" data-gametype="f1">
+              <strong>F1 Racing</strong>
+              <span>Formula 1</span>
+            </button>
+            <button class="track-btn" data-gametype="bike">
+              <strong>Bike Race</strong>
+              <span>MotoGP</span>
+            </button>
+            <button class="track-btn" data-gametype="shooter">
+              <strong>Shooter</strong>
+              <span>3D Arena</span>
+            </button>
+            <button class="track-btn" data-gametype="hideseek">
+              <strong>Hide &amp; Seek</strong>
+              <span>Tag Maze</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="lobby-racing-only">
+        <div class="car-select-section">
           <span class="section-label">GAME MODE <span id="lobby-mode-note">(Host selects)</span></span>
           <div class="mode-grid" id="lobby-mode-selector">
             <button class="track-btn active" data-gamemode="race">
@@ -284,6 +332,7 @@
               <span>Night</span>
             </button>
           </div>
+        </div>
         </div>
 
         <div class="car-select-section">
