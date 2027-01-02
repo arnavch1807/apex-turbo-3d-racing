@@ -876,6 +876,15 @@ class RacingGame {
     });
     document.getElementById('t-fire')?.addEventListener('pointerup', () => { this.touch.fire = false; });
     document.getElementById('t-fire')?.addEventListener('pointerleave', () => { this.touch.fire = false; });
+
+    this.renderer.domElement.addEventListener('pointerdown', () => {
+      if (this.state === 'racing' && this.gameType === 'shooter' && !this.touchEnabled) {
+        this.touch.fire = true;
+      }
+    });
+    window.addEventListener('pointerup', () => {
+      if (!this.touchEnabled) this.touch.fire = false;
+    });
   }
 
   activatePlayerPowerup() {
@@ -1036,6 +1045,7 @@ class RacingGame {
 
     this.player = this.arenaActors.find((a) => a.isPlayer) || this.arenaActors[0];
     this.fireCooldown = 0;
+    this.snapCameraToPlayer();
   }
 
   spawnProjectile(x, z, heading, ownerId, colorHex = '#38bdf8') {
@@ -1307,11 +1317,16 @@ class RacingGame {
   }
 
   updateCamera(dt) {
+    if (!this.player) return;
     const forward = new THREE.Vector3(Math.sin(this.player.heading), 0, Math.cos(this.player.heading));
     const targetPos = new THREE.Vector3();
     const targetLook = new THREE.Vector3();
+    const isArena = this.gameType === 'shooter' || this.gameType === 'hideseek';
 
-    if (this.cameraMode === 0) {
+    if (isArena) {
+      targetPos.copy(this.player.position).addScaledVector(forward, -10.5).add(new THREE.Vector3(0, 6.8, 0));
+      targetLook.copy(this.player.position).addScaledVector(forward, 8).add(new THREE.Vector3(0, 1.4, 0));
+    } else if (this.cameraMode === 0) {
       targetPos.copy(this.player.position).addScaledVector(forward, -8.8).add(new THREE.Vector3(0, 4.0, 0));
       targetLook.copy(this.player.position).addScaledVector(forward, 10).add(new THREE.Vector3(0, 1.1, 0));
     } else if (this.cameraMode === 1) {
@@ -1322,8 +1337,8 @@ class RacingGame {
       targetLook.copy(this.player.position).addScaledVector(forward, 22).add(new THREE.Vector3(0, 1.2, 0));
     }
 
-    const posLerp = this.cameraMode === 2 ? 1 : 1 - Math.exp(-9 * dt);
-    const lookLerp = this.cameraMode === 2 ? 1 : 1 - Math.exp(-12 * dt);
+    const posLerp = this.cameraMode === 2 && !isArena ? 1 : 1 - Math.exp(-9 * dt);
+    const lookLerp = this.cameraMode === 2 && !isArena ? 1 : 1 - Math.exp(-12 * dt);
 
     this.camPos.lerp(targetPos, posLerp);
     this.camLook.lerp(targetLook, lookLerp);
@@ -1340,7 +1355,8 @@ class RacingGame {
     }
     this.camera.lookAt(this.camLook);
 
-    const speedRatio = Math.min(1, Math.abs(this.player.speed) / 70);
+    const safeSpeed = Number.isFinite(this.player.speed) ? this.player.speed : 0;
+    const speedRatio = Math.min(1, Math.abs(safeSpeed) / 70);
     const targetFov = 62 + speedRatio * 14 + (this.player.isBoosting ? 9 : 0);
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 8);
     this.camera.updateProjectionMatrix();
