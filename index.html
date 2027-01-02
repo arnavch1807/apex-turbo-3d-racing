@@ -102,12 +102,45 @@
       </div>
     </div>
 
-    <!-- Start Menu -->
-    <div id="start-screen" class="overlay-screen">
+    <!-- Homepage: Choose Game Only -->
+    <div id="home-screen" class="overlay-screen">
+      <div class="menu-panel home-panel">
+        <div class="badge">3D MULTIPLAYER ARCADE</div>
+        <h1 class="game-title">APEX <span>ARCADE</span></h1>
+        <p class="subtitle">Choose a game to play Solo or with Friends</p>
+
+        <div class="home-game-grid" id="home-game-selector">
+          <button class="home-game-card" data-gametype="f1">
+            <span class="home-icon">🏎️</span>
+            <strong>F1 Racing</strong>
+            <span>Formula 1 Circuits &amp; Nitro</span>
+          </button>
+          <button class="home-game-card" data-gametype="bike">
+            <span class="home-icon">🏍️</span>
+            <strong>Bike Race</strong>
+            <span>MotoGP Lean &amp; Speed</span>
+          </button>
+          <button class="home-game-card" data-gametype="shooter">
+            <span class="home-icon">🔫</span>
+            <strong>Arena Shooter</strong>
+            <span>3D Blaster Battle</span>
+          </button>
+          <button class="home-game-card" data-gametype="hideseek">
+            <span class="home-icon">🕵️</span>
+            <strong>Hide &amp; Seek</strong>
+            <span>3D Maze Tag</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Game Setup Menu -->
+    <div id="start-screen" class="overlay-screen hidden">
       <div class="menu-panel">
-        <div class="badge">3D ARCADE RACER</div>
+        <button id="back-to-home-btn" class="back-link-btn">← BACK TO GAMES</button>
+        <div class="badge" id="selected-game-badge">F1 RACING</div>
         <h1 class="game-title">APEX <span>TURBO</span></h1>
-        <p class="subtitle">3-Lap Grand Prix • High-Speed Drift &amp; Nitro Circuit</p>
+        <p class="subtitle" id="setup-subtitle">3-Lap Grand Prix • High-Speed Drift &amp; Nitro Circuit</p>
 
         <div class="mode-tabs three">
           <button class="mode-tab active" id="tab-solo">SOLO VS AI</button>
@@ -116,28 +149,6 @@
         </div>
 
         <div id="solo-controls">
-          <div class="car-select-section">
-            <span class="section-label">SELECT GAME</span>
-            <div class="mode-grid" id="game-type-selector">
-              <button class="track-btn active" data-gametype="f1">
-                <strong>F1 Racing</strong>
-                <span>Formula 1</span>
-              </button>
-              <button class="track-btn" data-gametype="bike">
-                <strong>Bike Race</strong>
-                <span>MotoGP</span>
-              </button>
-              <button class="track-btn" data-gametype="shooter">
-                <strong>Shooter</strong>
-                <span>3D Arena</span>
-              </button>
-              <button class="track-btn" data-gametype="hideseek">
-                <strong>Hide &amp; Seek</strong>
-                <span>Tag Maze</span>
-              </button>
-            </div>
-          </div>
-
           <div id="racing-only-options">
           <div class="car-select-section">
             <span class="section-label">RACE MODE</span>

@@ -530,6 +530,7 @@ class RacingGame {
   }
 
   bindUI() {
+    const homeScreen = document.getElementById('home-screen');
     const startScreen = document.getElementById('start-screen');
     const lobbyScreen = document.getElementById('lobby-screen');
     const pauseScreen = document.getElementById('pause-screen');
@@ -560,16 +561,31 @@ class RacingGame {
     tabTT.addEventListener('click', () => setModeTab('timetrial'));
     tabMulti.addEventListener('click', () => setModeTab('multi'));
 
-    // Game Type selector (F1, Bike, Shooter, Hide & Seek)
-    document.querySelectorAll('#game-type-selector .track-btn').forEach((btn) => {
+    const gameTitles = {
+      f1: ['F1 RACING', '3-Lap Grand Prix • High-Speed Drift & Nitro Circuit'],
+      bike: ['BIKE RACE', 'MotoGP Superbikes • Lean & Nitro Circuit'],
+      shooter: ['ARENA SHOOTER', '3D Blaster Battle • First to 10 Kills Wins'],
+      hideseek: ['HIDE & SEEK', '10s to Hide • Survive 80s Against the Seeker'],
+    };
+
+    // Homepage: Pick game -> open setup screen
+    document.querySelectorAll('#home-game-selector .home-game-card').forEach((btn) => {
       btn.addEventListener('click', () => {
-        document.querySelectorAll('#game-type-selector .track-btn').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
         this.gameType = btn.dataset.gametype;
         const isArena = this.gameType === 'shooter' || this.gameType === 'hideseek';
+        const [badgeText, subText] = gameTitles[this.gameType] || gameTitles.f1;
+        document.getElementById('selected-game-badge').textContent = badgeText;
+        document.getElementById('setup-subtitle').textContent = subText;
         document.getElementById('racing-only-options').classList.toggle('hidden', isArena);
+        homeScreen.classList.add('hidden');
+        startScreen.classList.remove('hidden');
         this.setupRacers();
       });
+    });
+
+    document.getElementById('back-to-home-btn').addEventListener('click', () => {
+      startScreen.classList.add('hidden');
+      homeScreen.classList.remove('hidden');
     });
 
     // Lobby Game Type selector (host only)
